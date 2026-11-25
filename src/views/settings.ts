@@ -5,6 +5,7 @@ import { loadPools, renderHistorySummary } from './history.ts';
 import type { Pools } from './history.ts';
 import { STORAGE_WARN_BYTES, WPM_OPTIONS, getMeta, getSettings, onChange, resetSettings, setSettings, storageUsage } from '../store.ts';
 import type { Settings } from '../store.ts';
+import { lyricsBytes } from '../lyrics-store.ts';
 import { hasEnglishVoice, onVoicesChanged, ttsSupported } from '../tts.ts';
 
 export function mountSettings(root: HTMLElement): () => void {
@@ -30,11 +31,12 @@ export function mountSettings(root: HTMLElement): () => void {
   const voiceHint = h('p', { class: 'muted small', id: 'voice-hint', hidden: true });
   const historyBox = h('section', { class: 'history-summary', id: 'settings-history' }, h('span', { class: 'muted small' }, '读取中…'));
   let pools: Pools | null = null;
-  void loadPools().then((p) => { pools = p; renderHistorySummary(historyBox, p); }).catch(() => historyBox.replaceChildren('文章索引读取失败'));
+  void loadPools(true).then((p) => { pools = p; renderHistorySummary(historyBox, p); }).catch(() => historyBox.replaceChildren('文章索引读取失败'));
 
   function fillDynamic() {
     const used = storageUsage();
-    usageLine.textContent = `${(used / 1024).toFixed(1)} KB（localStorage，上限通常约 5 MB）` + (used > STORAGE_WARN_BYTES ? ' ⚠️ 已超过 4 MB，请导出备份并清理已掌握的词' : '');
+    const ly = lyricsBytes();
+    usageLine.textContent = `${(used / 1024).toFixed(1)} KB（localStorage，上限通常约 5 MB）` + (ly > 100 ? `，其中歌词 ${(ly / 1024).toFixed(1)} KB` : '') + (used > STORAGE_WARN_BYTES ? ' ⚠️ 已超过 4 MB，请导出备份并清理已掌握的词' : '');
     const t = getMeta().lastBackupAt;
     backupLine.textContent = t ? `上次导出备份：${new Date(t).toLocaleString()}` : '还没有导出过备份。浏览器清缓存会丢失生词本，建议定期导出。';
     const v = hasEnglishVoice();
@@ -54,7 +56,7 @@ export function mountSettings(root: HTMLElement): () => void {
         toggle('读到文末自动标记为已读', 'autoMarkRead'),
         toggle('在正文中标出生词本里的词', 'highlightKnown', '淡淡的底色，已掌握的词不标'),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '阅读记录'), historyBox),
-        h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '数据备份'), backupControls(), h('div', { class: 'muted small' }, '生词本、复习进度、阅读记录和自测记录一起导出为一个 JSON 文件（含格式版本号）。导入时与本机数据合并，不会覆盖；也能导入旧版只含生词本的导出文件。'), backupLine),
+        h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '数据备份'), backupControls(), h('div', { class: 'muted small' }, '生词本、复习进度、阅读记录和自测记录一起导出为一个 JSON 文件（含格式版本号）。导入时与本机数据合并，不会覆盖；也能导入旧版只含生词本的导出文件。'), h('div', { class: 'muted small', id: 'lyrics-note' }, '歌词不在导出文件里：它们只保存在这台设备上（换设备或清除浏览器数据后需要重新导入原来的歌词文件）。来自歌词的生词和阅读记录照常导出。'), backupLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '本地存储用量'), usageLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '离线使用'), offlineLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '版本'), versionLine, h('a', { href: '#/about' }, '关于与致谢（数据来源与许可）')),

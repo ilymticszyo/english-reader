@@ -13,6 +13,8 @@ import { mountSettings } from './views/settings.ts';
 import { mountWords } from './views/words.ts';
 import { mountReview } from './views/review.ts';
 import { mountLevelTest } from './views/leveltest.ts';
+import { mountLyrics } from './views/lyrics.ts';
+import { mountSong } from './views/song.ts';
 
 applyAppearance();
 
@@ -22,6 +24,7 @@ const nav = h('nav', { class: 'topnav', 'aria-label': '主导航' },
   h('div', { class: 'navlinks' },
     h('a', { href: '#/', dataset: { nav: 'list' } }, '文章'),
     h('a', { href: '#/classics', dataset: { nav: 'classics' } }, '名著'),
+    h('a', { href: '#/lyrics', dataset: { nav: 'lyrics' } }, '歌词'),
     h('a', { href: '#/words', dataset: { nav: 'words' } }, '生词本'),
     h('a', { href: '#/level', dataset: { nav: 'level' }, title: '难度自测' }, '自测'),
     h('a', { href: '#/settings', dataset: { nav: 'settings' } }, '设置'),
@@ -31,7 +34,7 @@ const nav = h('nav', { class: 'topnav', 'aria-label': '主导航' },
       syncTheme();
     } })));
 const main = h('main', { id: 'main', class: 'main' });
-const footer = h('footer', { class: 'site-footer muted small' }, h('a', { href: '#/about' }, '关于与致谢'), ' · 数据：ECDICT、CEFR-J、Octanove · 名著原文：Project Gutenberg');
+const footer = h('footer', { class: 'site-footer muted small' }, h('a', { href: '#/about' }, '关于与致谢'), ' · 数据：ECDICT、CEFR-J、Octanove · 名著原文：Project Gutenberg · 歌词由你自己导入，只存本机');
 app.append(nav, main, footer);
 registerSW();
 
@@ -55,7 +58,7 @@ async function render() {
   main.replaceChildren(view);
   const route = parseHash();
   for (const a of nav.querySelectorAll<HTMLElement>('[data-nav]')) {
-    const navOf = route.name === 'read' ? 'list' : route.name === 'classic' ? 'classics' : route.name === 'review' ? 'words' : route.name;
+    const navOf = route.name === 'read' ? 'list' : route.name === 'classic' ? 'classics' : route.name === 'review' ? 'words' : route.name === 'song' ? 'lyrics' : route.name;
     const on = a.dataset.nav === navOf;
     a.classList.toggle('active', on);
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
@@ -68,6 +71,10 @@ async function render() {
     else if (route.name === 'classics') {
       window.scrollTo({ top: 0 });
       c = await mountClassics(view);
+    } else if (route.name === 'song') c = await mountSong(view, route.id!, route.query);
+    else if (route.name === 'lyrics') {
+      window.scrollTo({ top: 0 });
+      c = mountLyrics(view);
     } else if (route.name === 'words') c = mountWords(view);
     else if (route.name === 'review') c = await mountReview(view, route.query);
     else if (route.name === 'level') c = await mountLevelTest(view, route.query);

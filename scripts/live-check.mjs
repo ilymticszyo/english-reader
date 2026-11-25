@@ -1,9 +1,13 @@
 // Smoke test against a deployed URL.
 // Usage: node scripts/live-check.mjs https://user.github.io/english-reader/ [outPrefix] [classicsOutPrefix]
-//   EXPECT_VERSION=0.8.0+abcd1234  require that exact deployed version (e.g. from dist/version.json)
+//   EXPECT_VERSION=0.9.0+abcd1234  require that exact deployed version (e.g. from dist/version.json)
 //   PROFILE=/tmp/er-live-profile    reuse a browser profile: run once before the deploy (WARM=1 only caches the old
 //                                   version and exits), then again after it to check the update banner + takeover.
 import { chromium } from 'playwright';
+import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+// 歌词: the invented placeholder fixture (never real lyrics)
+const LYRICS_FIXTURE = resolve(import.meta.dirname, '../tests/fixtures/placeholder-lyrics.json');
 const url = process.argv[2];
 const out = process.argv[3] || 'screenshots/live';
 const clOut = process.argv[4] || 'screenshots/live-classics';
@@ -78,6 +82,7 @@ check('Service Worker cache is the deployed version', active.length === 1 && act
 check('version.json readable', !!ver.version, JSON.stringify({ version: ver.version, files: ver.files, classics: ver.classics }));
 if (process.env.EXPECT_VERSION) check('deployed version is the expected build', ver.version === process.env.EXPECT_VERSION, `${ver.version} vs ${process.env.EXPECT_VERSION}`);
 check('version.json lists 100 classics', ver.classics === 100 && (ver.classicsData || []).includes('data/classics/dict.json'));
+check('version.json: lyrics dictionary shipped (0.9.0+)', ver.lyricsDict === true);
 // wait for precache complete then test offline
 await page.waitForTimeout(8000);
 await ctx.setOffline(true);
@@ -108,11 +113,51 @@ check('offline: level self-test (#/level) starts from the precached data/levelte
 page.once('dialog', (d) => d.accept());
 await page.click('#lt-quit');
 await page.waitForSelector('#lt-start');
+// 歌词 (0.9.0) offline: import the placeholder fixture, the song reader + lyrics dictionary come from the cache
+await page.goto(url + '#/lyrics');
+await page.waitForSelector('#ly-empty, .ly-card', { timeout: 15000 });
+if (await page.locator('.ly-card').count()) { await page.click('#ly-clear-all'); await page.click('#ly-clear-confirm'); await page.waitForSelector('#ly-empty'); }
+await page.setInputFiles('#ly-file', LYRICS_FIXTURE);
+await page.waitForSelector('.ly-card');
+await page.waitForFunction(() => !document.querySelector('.ly-level.pending'), null, { timeout: 20000 });
+check('offline: lyrics import (placeholder) → 5 songs with an estimated level each', (await page.locator('.ly-card').count()) === 5 && /新增 5 首，更新 0 首，跳过无效 2 首/.test(await page.locator('#ly-import-result').innerText()) && (await page.locator('.ly-card .badge.lv').count()) === 5);
+await page.click('.ly-card[data-id="ph-001"] .ly-link');
+await page.waitForSelector('#song-body .w', { timeout: 15000 });
+await page.locator('#song-body .w', { hasText: /^gonna$/ }).first().click();
+await page.waitForSelector('.card .card-title');
+check('offline: song reader: sections + lookup of a sung form (gonna)', (await page.locator('#song-body .ly-label').count()) === 3 && /going to/.test(await page.locator('.card').innerText()) && await page.evaluate(async () => { const k = (await caches.keys()).find((x) => x.startsWith('english-reader-')); const c = await caches.open(k); return (await c.keys()).some((r) => r.url.endsWith('/data/lyrics/dict.json')); }));
+await page.keyboard.press('Escape');
 await ctx.setOffline(false);
 // ---- classics (名著赏析)
 await page.goto(url);
 await page.waitForSelector('.card-item');
-check('nav: 文章 / 名著 / 生词本 / 自测 / 设置', (await page.locator('.navlinks a').allTextContents()).map((x) => x.trim()).join('|') === '文章|名著|生词本|自测|设置');
+check('nav: 文章 / 名著 / 歌词 / 生词本 / 自测 / 设置', (await page.locator('.navlinks a').allTextContents()).map((x) => x.trim()).join('|') === '文章|名著|歌词|生词本|自测|设置');
+// ---- 歌词 (lyrics, 0.9.0) online: list sort / search, vocab source, history, export without lyrics, clear (placeholder fixture only)
+await page.goto(url + '#/lyrics');
+await page.waitForSelector('.ly-card');
+await page.selectOption('#ly-sort', 'title');
+check('lyrics: sort by title', (await page.locator('.ly-card .ci-title').first().innerText()) === 'Algorithm of the Heart');
+await page.fill('#ly-q', 'zebra');
+check('lyrics: search by title / artist', (await page.locator('.ly-card').count()) === 1);
+await page.fill('#ly-q', '');
+await page.selectOption('#ly-sort', 'recent');
+await page.screenshot({ path: `${out}-04-lyrics.png` });
+await page.click('.ly-card[data-id="ph-001"] .ly-link');
+await page.waitForSelector('#song-body .w');
+await page.click('#song-status');
+check('lyrics: reading history for the song (ly:ph-001 read)', await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001']?.status === 'read'));
+check('lyrics: vocab example = the lyric line, source = the song', await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna?.ctx.some((c) => c.a === 'ly:ph-001' && c.s === "It's gonna sail across the street")));
+await page.goto(url + '#/words');
+await page.waitForSelector('#export-btn');
+const [lyDl] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+const lyEx = readFileSync(await lyDl.path(), 'utf8');
+check('lyrics: export (schema 4) has no lyrics, keeps the song history', JSON.parse(lyEx).schema === 4 && !/"lyrics"|"songs"|Zebra Crossing|Algorithm of the Heart/.test(lyEx) && JSON.parse(lyEx).history['ly:ph-001']?.status === 'read');
+await page.goto(url + '#/lyrics');
+await page.waitForSelector('.ly-card');
+await page.click('#ly-clear-all');
+await page.click('#ly-clear-confirm');
+await page.waitForSelector('#ly-empty');
+check('lyrics: 清空全部 (confirm) → empty state', await page.evaluate(() => localStorage.getItem('ra:v1:lyrics') === null));
 await page.click('.navlinks a[data-nav="classics"]');
 await page.waitForSelector('.classic-card');
 check('classics: 名著 nav opens #/classics with 100 excerpts', page.url().endsWith('#/classics') && (await page.locator('.classic-card').count()) === 100, String(await page.locator('.classic-card').count()));
@@ -245,6 +290,7 @@ check('About: Octanove + CC BY-SA 4.0', /Octanove/.test(about) && /CC BY-SA 4\.0
 check('About: CEFR-J', /CEFR-J/.test(about));
 check('About: ECDICT', /ECDICT/.test(about));
 check('About: Project Gutenberg / public-domain credit', /Project Gutenberg/.test(about) && /公有领域/.test(about));
+check('About: lyrics are user-imported, stay on this device, not exported', /不提供、也不收录任何歌词/.test(about) && /不包含在/.test(about));
 await page.screenshot({ path: `${out}-03-about.png`, fullPage: true });
 check('no console/page/HTTP errors', errors.length === 0, errors.slice(0, 5).join(' | '));
 console.log(`\n${n - fails}/${n} passed`);

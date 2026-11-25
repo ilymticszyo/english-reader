@@ -29,5 +29,7 @@ writeFileSync(join(DIST, 'sw.js'), tpl.replace('__VERSION__', version).replace('
 // classics (名著赏析) ship as their own data set: list it so a deploy check can confirm they are part of this version
 const classicsData = shipped.filter((f) => f.startsWith('data/classics/'));
 const classics = classicsData.filter((f) => /\/cl-\d{3}\.json$/.test(f)).length;
-writeFileSync(join(DIST, 'version.json'), JSON.stringify({ version, files: precache.length, classics, classicsData, builtAt: new Date().toISOString() }));
+// 歌词: the general lyrics dictionary (no lyrics are ever shipped)
+const lyricsDict = shipped.includes('data/lyrics/dict.json');
+writeFileSync(join(DIST, 'version.json'), JSON.stringify({ version, files: precache.length, classics, classicsData, lyricsDict, builtAt: new Date().toISOString() }));
 console.log(`[sw] version ${version}, precaching ${precache.length} URLs`);

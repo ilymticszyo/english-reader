@@ -179,6 +179,7 @@ export function parseBackupText(text: string): ParsedBackup {
     throw new Error('不是有效的 JSON 文件');
   }
   if (!isObj(o)) throw new Error('这不是本应用导出的备份文件');
+  if (o.type === 'english-reader-lyrics') throw new Error('这是歌词文件，请到「歌词」页导入');
   let fileSchema = 0;
   if (o.app === 'english-reader') {
     if (typeof o.schema !== 'number' || o.schema < 1) throw new Error('备份文件缺少 schema 版本号');

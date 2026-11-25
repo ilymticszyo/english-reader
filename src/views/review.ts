@@ -2,14 +2,16 @@
 // Filters (URL query, AND-combined): pool = B1 | B2 | C1 | classics (a saved sentence comes from there),
 // cefr = A1…C2 | '-' (the word's own dictionary level), a = one article / classic id.
 import { clear, h, toast } from '../dom.ts';
-import { ensureClassicsDict, ensureDict, getEntry, loadClassicsIndex, loadIndex } from '../data.ts';
+import { ensureClassicsDict, ensureDict, ensureLyricsDict, getEntry, loadClassicsIndex, loadIndex } from '../data.ts';
+import { isSongKey, songHref, songIdOf } from '../shared/lyrics.ts';
+import { getSong, getSongs } from '../lyrics-store.ts';
 import { GRADES, POOLS, fmtInterval, matchesFilter, nextInterval, poolOf } from '../shared/review.ts';
 import type { Grade, ReviewFilter } from '../shared/review.ts';
 import { getDue, getReview, getVocab, gradeWord, onChange, setMastered } from '../store.ts';
 import type { VocabCtx } from '../store.ts';
 import { speak, ttsSupported } from '../tts.ts';
 
-const POOL_LABEL: Record<string, string> = { B1: 'B1 文章', B2: 'B2 文章', C1: 'C1 文章', classics: '名著' };
+const POOL_LABEL: Record<string, string> = { B1: 'B1 文章', B2: 'B2 文章', C1: 'C1 文章', classics: '名著', lyrics: '歌词' };
 const CEFRS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
 /** the sentence with every occurrence of the saved form (or the lemma) marked */
@@ -28,7 +30,15 @@ function markedSentence(s: string, forms: string[]): (string | HTMLElement)[] {
   out.push(s.slice(last));
   return out;
 }
-export const ctxHref = (c: VocabCtx) => `#/${c.a.startsWith('cl-') ? 'classics' : 'read'}/${c.a}?p=${c.p}&s=${encodeURIComponent(c.s)}`;
+export const ctxHref = (c: VocabCtx) => isSongKey(c.a)
+  ? `${songHref(songIdOf(c.a))}?p=${c.p}&s=${encodeURIComponent(c.s)}`
+  : `#/${c.a.startsWith('cl-') ? 'classics' : 'read'}/${c.a}?p=${c.p}&s=${encodeURIComponent(c.s)}`;
+/** short source name for a saved sentence: the article id, or 歌词 + song title (a song deleted from this device says so) */
+export function ctxSource(a: string): string {
+  if (!isSongKey(a)) return a;
+  const s = getSong(songIdOf(a));
+  return s ? `歌词 · ${s.title}` : '歌词（已从本机删除）';
+}
 
 export async function mountReview(root: HTMLElement, query: URLSearchParams): Promise<() => void> {
   const f: ReviewFilter = { pool: query.get('pool') ?? '', cefr: query.get('cefr') ?? '', article: query.get('a') ?? '' };
@@ -38,6 +48,8 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
   const [idx, cl] = await Promise.all([loadIndex().catch(() => null), loadClassicsIndex().catch(() => null)]);
   idx?.articles.forEach((a) => titles.set(a.id, a.title));
   cl?.excerpts.forEach((c) => titles.set(c.id, `${c.work} · ${c.title}`));
+  getSongs().forEach((s) => titles.set(`ly:${s.id}`, `歌词 · ${s.title}${s.artist ? ` — ${s.artist}` : ''}`));
+  const titleOf = (a: string) => titles.get(a) ?? (isSongKey(a) ? '歌词（已从本机删除）' : a);
 
   const summary = h('p', { class: 'muted', id: 'rv-summary' });
   const poolSel = h('select', { id: 'rv-pool', 'aria-label': '按来源筛选' }, h('option', { value: '' }, '全部来源'), ...POOLS.map((p) => h('option', { value: p }, POOL_LABEL[p])));
@@ -63,7 +75,7 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
     for (const it of Object.values(getVocab())) if (!it.mastered) for (const c of it.ctx) if (!f.pool || poolOf(c.a) === f.pool) ids.add(c.a);
     const sorted = [...ids].sort();
     if (f.article && !ids.has(f.article)) sorted.unshift(f.article);
-    artSel.replaceChildren(h('option', { value: '' }, '全部文章'), ...sorted.map((id) => h('option', { value: id }, `${id} ${titles.get(id) ?? ''}`.trim())));
+    artSel.replaceChildren(h('option', { value: '' }, '全部文章'), ...sorted.map((id) => h('option', { value: id }, isSongKey(id) ? titleOf(id) : `${id} ${titles.get(id) ?? ''}`.trim())));
     poolSel.value = f.pool ?? '';
     cefrSel.value = f.cefr ?? '';
     artSel.value = f.article ?? '';
@@ -90,8 +102,9 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
     queue = [...d.review, ...d.fresh];
     flipped = false;
     // classics-only words need the classics dictionary for their definitions
+    const needLy = queue.some((w) => getVocab()[w]?.ctx.some((c) => isSongKey(c.a)));
     const needCl = queue.some((w) => getVocab()[w]?.ctx.some((c) => c.a.startsWith('cl-')));
-    void (needCl ? ensureClassicsDict() : ensureDict('C1')).then(() => { dictReady = true; if (flipped) renderCard(); }).catch(() => {});
+    void (needLy ? ensureLyricsDict() : needCl ? ensureClassicsDict() : ensureDict('C1')).then(() => { dictReady = true; if (flipped) renderCard(); }).catch(() => {});
     renderCard();
   };
 
@@ -148,10 +161,10 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
       if (main) {
         ctxBox.append(
           h('blockquote', { class: 'rv-sentence', lang: 'en' }, ...markedSentence(main.s, [main.form, w])),
-          h('a', { class: 'rv-source', href: ctxHref(main), title: '回到原文' }, `出自：${titles.get(main.a) ?? main.a}`));
+          h('a', { class: 'rv-source', href: ctxHref(main), title: '回到原文' }, `出自：${titleOf(main.a)}`));
         if (ctxs.length > 1) {
           const more = h('details', { class: 'rv-more' }, h('summary', null, `其他例句（${ctxs.length - 1}）`),
-            ...ctxs.slice(1).map((c) => h('div', { class: 'rv-more-item' }, h('span', { lang: 'en' }, ...markedSentence(c.s, [c.form, w])), ' ', h('a', { class: 'small', href: ctxHref(c) }, `— ${titles.get(c.a) ?? c.a}`))));
+            ...ctxs.slice(1).map((c) => h('div', { class: 'rv-more-item' }, h('span', { lang: 'en' }, ...markedSentence(c.s, [c.form, w])), ' ', h('a', { class: 'small', href: ctxHref(c) }, `— ${titleOf(c.a)}`))));
           ctxBox.append(more);
         }
       } else ctxBox.append(h('div', { class: 'muted small' }, '没有保存原文例句（这个词是从词典卡片直接加入的）'));

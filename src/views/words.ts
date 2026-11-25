@@ -1,13 +1,14 @@
 import { clear, h, toast } from '../dom.ts';
 import { backupControls } from '../backup-ui.ts';
-import { ensureDict } from '../data.ts';
+import { ensureDict, ensureLyricsDict, lookupLyric } from '../data.ts';
+import { isSongKey } from '../shared/lyrics.ts';
 import { showCard } from '../popup.ts';
 import { LEVEL_RANK } from '../shared/types.ts';
 import { STORAGE_WARN_BYTES, getVocab, onChange, removeWord, restoreWord, setMastered, storageUsage } from '../store.ts';
 import type { VocabItem } from '../store.ts';
 import { speak, ttsSupported } from '../tts.ts';
 import { renderDueBanner } from './due.ts';
-import { ctxHref } from './review.ts';
+import { ctxHref, ctxSource } from './review.ts';
 
 const state = { sort: 'recent', cefr: '', showMastered: false, q: '', shown: 50 };
 const PAGE = 50;
@@ -47,7 +48,7 @@ export function mountWords(root: HTMLElement): () => void {
     const ctxBox = h('div', { class: 'ctx-box', hidden: true });
     for (const c of [...it.ctx].reverse()) {
       ctxBox.append(h('a', { class: 'ctx', href: ctxHref(c), title: '回到原文' },
-        h('span', null, c.s), h('span', { class: 'muted small' }, ` — ${c.a}`)));
+        h('span', null, c.s), h('span', { class: 'muted small' }, ` — ${ctxSource(c.a)}`)));
     }
     if (!it.ctx.length) ctxBox.append(h('div', { class: 'muted small' }, '暂无语境'));
     const toggle = h('button', { class: 'linkbtn', type: 'button', onclick: () => { ctxBox.hidden = !ctxBox.hidden; toggle.textContent = ctxBox.hidden ? `语境（${it.ctx.length}）` : '收起语境'; } }, `语境（${it.ctx.length}）`);
@@ -63,8 +64,9 @@ export function mountWords(root: HTMLElement): () => void {
         h('div', { class: 'vr-links' }, toggle,
           h('button', { class: 'linkbtn card-btn', type: 'button', onclick: async (e: Event) => {
             const btn = e.currentTarget as HTMLElement;
-            await ensureDict('C1').catch(() => {});
-            showCard(btn, lemma, null, undefined, false);
+            // a word saved from a song may only be in the lyrics dictionary
+            if (it.ctx.some((c) => isSongKey(c.a)) && (await ensureLyricsDict().then(() => true, () => false))) showCard(btn, lemma, null, lookupLyric(lemma, 0, lemma.length), false);
+            else { await ensureDict('C1').catch(() => {}); showCard(btn, lemma, null, undefined, false); }
           } }, '词典卡片')),
         ctxBox),
       h('div', { class: 'vr-actions' },

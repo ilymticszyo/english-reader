@@ -113,16 +113,17 @@ export interface VocabLike {
   ctx: { a: string }[];
 }
 export interface ReviewFilter {
-  /** '' all | 'B1' | 'B2' | 'C1' (articles of that level) | 'classics' (名著) — a word matches if any saved sentence comes from there */
+  /** '' all | 'B1' | 'B2' | 'C1' (articles of that level) | 'classics' (名著) | 'lyrics' (歌词, ids ly:…) — a word matches if any saved sentence comes from there */
   pool?: string;
   /** '' all | 'A1'…'C2' | '-' (no CEFR level) — the word's own level from the dictionary */
   cefr?: string;
   /** '' all | an article / classic id — the word was saved from that text */
   article?: string;
 }
-export const POOLS = ['B1', 'B2', 'C1', 'classics'] as const;
+export const POOLS = ['B1', 'B2', 'C1', 'classics', 'lyrics'] as const;
 export function poolOf(articleId: string): string {
   if (articleId.startsWith('cl-')) return 'classics';
+  if (articleId.startsWith('ly:')) return 'lyrics';
   const m = /^(b1|b2|c1)-/.exec(articleId);
   return m ? m[1].toUpperCase() : '';
 }

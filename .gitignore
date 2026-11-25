@@ -6,3 +6,12 @@ public/data
 test-results
 reports
 english-reader-dist.zip
+
+# 歌词 (lyrics) are copyrighted and this repo is public: never commit any.
+# Only the invented placeholder fixtures in tests/fixtures/ may be tracked.
+lyrics/
+*lyrics*.json
+*lyric*.json
+*.lyrics
+!tests/fixtures/placeholder-lyrics.json
+!tests/fixtures/placeholder-lyrics-update.json

@@ -1,7 +1,9 @@
 import type { LevelTestData } from './shared/leveltest.ts';
+import type { LyricsDict, TokenLevel } from './shared/lyrics.ts';
+import { lyricCandidates } from './shared/lyrics.ts';
 import type { Archaisms, Article, ArticleIndex, Classic, ClassicIndex, ClassicsDict, DictEntry, EntriesMap, FormsMap, GlossItem, Level } from './shared/types.ts';
 import { LEVELS } from './shared/types.ts';
-import { glossKey, resolveToken, resolveWithGloss, viewOf } from './shared/text.ts';
+import { glossKey, resolveToken, resolveWithGloss, tokenize, viewOf } from './shared/text.ts';
 import type { Resolved } from './shared/text.ts';
 
 const BASE = import.meta.env.BASE_URL; // './' by default => relative to the page, works on any sub-path
@@ -79,7 +81,7 @@ function lookupIn(token: string, res: Resolved | null, entries: EntriesMap): Loo
   return { token, res, lemma: res.lemma, entry, formEntry, altKey, altEntry: altKey ? entries[altKey] : undefined, parts };
 }
 
-export const getEntry = (k: string): DictEntry | undefined => entries[k] ?? (clEntries && Object.prototype.hasOwnProperty.call(clEntries, k) ? clEntries[k] : undefined);
+export const getEntry = (k: string): DictEntry | undefined => entries[k] ?? (clEntries && Object.prototype.hasOwnProperty.call(clEntries, k) ? clEntries[k] : undefined) ?? (lyEntries && Object.prototype.hasOwnProperty.call(lyEntries, k) ? lyEntries[k] : undefined);
 
 // ---------- classics (名著赏析): a separate pool with its own supplementary dictionary ----------
 let classicsIndexP: Promise<ClassicIndex> | null = null;
@@ -103,6 +105,7 @@ export function ensureClassicsDict(): Promise<void> {
   ]).then(([, d, a]) => {
     archaisms = a;
     clEntries = d.entries;
+    clForms = d.forms;
     const mergedEntries = { ...entries, ...d.entries };
     clView = viewOf({ ...forms, ...d.forms }, mergedEntries);
     classicMerged = mergedEntries;
@@ -110,6 +113,7 @@ export function ensureClassicsDict(): Promise<void> {
   return classicsDictP;
 }
 let classicMerged: EntriesMap = {};
+let clForms: FormsMap = {};
 
 /** The note for a word in a classic: the excerpt's own glossary first, then the shared archaism list. */
 export function glossFor(glossary: Map<string, GlossItem>, token: string): GlossItem | null {
@@ -127,4 +131,62 @@ export interface ClassicLookup extends LookupResult {
 export function lookupClassic(token: string, gloss: GlossItem | null): ClassicLookup {
   const res = resolveWithGloss(token, gloss, (w) => resolveToken(w, clView));
   return { ...lookupIn(token, res, classicMerged), gloss };
+}
+
+// ---------- 歌词 (lyrics): main + classics dictionaries + a general supplement (data/lyrics/dict.json) ----------
+let lyEntries: EntriesMap | null = null;
+let lyMerged: EntriesMap = {};
+let lyView = view;
+let lyInformal: Record<string, string> = {};
+let lyricsDictP: Promise<void> | null = null;
+/** Everything the lyrics reader can look up. Informal / sung forms (gonna, 'cause …) win over the regular entries. */
+export function ensureLyricsDict(): Promise<void> {
+  lyricsDictP ??= Promise.all([ensureClassicsDict(), getJson<LyricsDict>('data/lyrics/dict.json')]).then(([, d]) => {
+    lyEntries = d.entries;
+    lyInformal = d.informal;
+    lyMerged = { ...classicMerged, ...d.entries };
+    const f: FormsMap = { ...forms, ...clForms, ...d.forms };
+    for (const k of Object.keys(d.informal)) delete f[k];
+    lyView = viewOf(f, lyMerged);
+  }).catch((e) => { lyricsDictP = null; throw e; });
+  return lyricsDictP;
+}
+
+/** Look up the token at [start, end) of a lyric line (sung spellings: nothin', 'cause …). */
+export function lookupLyric(line: string, start: number, end: number): LookupResult {
+  const token = line.slice(start, end);
+  for (const c of lyricCandidates(line, start, end)) {
+    const res = resolveToken(c, lyView);
+    if (res) return lookupIn(token, res, lyMerged);
+  }
+  return lookupIn(token, null, lyMerged);
+}
+
+/** CEFR level of every word of a song, for the level estimate (call after ensureLyricsDict). */
+export function lyricTokenLevels(lines: string[]): TokenLevel[] {
+  const out: TokenLevel[] = [];
+  for (const line of lines) {
+    tokenize(line).forEach((t, i) => {
+      const r = lookupLyric(line, t.start, t.end);
+      if (!r.res) { out.push({ skip: true }); return; }
+      const key = r.res.key;
+      if (Object.prototype.hasOwnProperty.call(lyInformal, key)) { out.push({ cefr: lyInformal[key], word: key }); return; }
+      if (r.entry?.proper) { out.push({ skip: true }); return; }
+      let cefr = r.entry?.cefr ?? r.formEntry?.cefr;
+      // it's / we're / don't: the level of the base word (it, we, do)
+      if (!cefr && /['’](?:s|re|ve|ll|d|m)$|n['’]t$/i.test(t.text)) {
+        const base = t.text.replace(/n['’]t$/i, '').replace(/['’](?:s|re|ve|ll|d|m)$/i, '');
+        const rb = base ? resolveToken(/^(ca|wo)$/i.test(base) ? (base.toLowerCase() === 'ca' ? 'can' : 'will') : base, lyView) : null;
+        if (rb) cefr = lyMerged[rb.lemma]?.cefr ?? lyMerged[rb.key]?.cefr;
+      }
+      if (r.parts) {
+        const lv = r.parts.map((p) => p.entry?.cefr);
+        cefr = lv.every(Boolean) ? lv.sort().at(-1) : undefined;
+      }
+      // a capitalised word inside a line with no CEFR level is a name (Paris, Romeo …): left out like names in articles
+      if (!cefr && i > 0 && /^[A-Z]/.test(t.text) && t.text !== 'I') { out.push({ skip: true }); return; }
+      out.push({ cefr, word: r.lemma });
+    });
+  }
+  return out;
 }

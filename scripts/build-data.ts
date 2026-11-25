@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { loadSourceArticles } from './lib/articles.ts';
 import { buildClassics } from './lib/classics.ts';
 import { buildLevelTest } from './lib/leveltest.ts';
+import { buildLyricsDict } from './lib/lyrics-dict.ts';
 import { ROOT, ensureEcdict, hasOwnMeaning, lexAlt, loadCefr, loadDb, loadOverrides, applyCefrOverrides, makeEntry, parseExchange, rawLemmas, resolveForBuild } from './lib/ecdict.ts';
 import type { BuildRes } from './lib/ecdict.ts';
 import { resolveToken, splitSentences, tokenize, viewOf } from '../src/shared/text.ts';
@@ -237,6 +238,9 @@ const cl = buildClassics({ db, ov, cefr, mainForms: formsOut, mainEntries: allEn
 // ---------- 难度自测 (level self-test): word banks + pseudo-words + reading passages from the articles ----------
 const lt = buildLevelTest({ db, cefr, articles, err });
 
+// ---------- 歌词 (lyrics): general supplementary dictionary for user-imported songs (no lyrics are ever built in) ----------
+const ly = buildLyricsDict({ db, ov, cefr, mainForms: { ...formsOut, ...cl.dict.forms }, mainEntries: { ...allEntries, ...cl.dict.entries }, err });
+
 if (errors.length) {
   console.error('\n[data] BUILD FAILED:');
   for (const e of [...new Set(errors)]) console.error('  ✗ ' + e);
@@ -309,6 +313,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(resolve(out, 'articles'), { recursive: true });
 mkdirSync(resolve(out, 'dict'), { recursive: true });
 mkdirSync(resolve(out, 'classics'), { recursive: true });
+mkdirSync(resolve(out, 'lyrics'), { recursive: true });
 const sorted = [...articles].sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || a.id.localeCompare(b.id));
 const index: ArticleIndex = {
   schema: 1,
@@ -326,6 +331,7 @@ for (const c of cl.classics) write(`classics/${c.id}.json`, c);
 write('classics/archaisms.json', cl.archaisms);
 write('classics/dict.json', cl.dict);
 write('leveltest.json', lt.data);
+write('lyrics/dict.json', ly.dict);
 
 mkdirSync(resolve(ROOT, 'reports'), { recursive: true });
 writeFileSync(resolve(ROOT, 'reports/build-report.md'), md);
@@ -340,3 +346,4 @@ console.log(`[data] classics: ${cl.classics.length} excerpts; extra dictionary f
 for (const f of classicFlags) console.log('  ⚑ classics ' + f);
 console.log(`[data] leveltest: ${Object.entries(lt.data.bands).map(([b, w]) => `${b}=${w.length}`).join(' ')} pseudo=${lt.data.pseudo.length} passages=${lt.data.passages.length} (${size('leveltest.json')} bytes)`);
 for (const f of lt.flags) console.log('  ⚑ leveltest ' + f);
+console.log(`[data] lyrics dictionary: ${ly.stats.entries} entries, ${ly.stats.forms} forms, ${ly.stats.informal} informal forms from ${ly.stats.candidates} candidate words (${size('lyrics/dict.json')} bytes); runtime mismatches=${ly.stats.mismatches.length}${ly.stats.mismatches.length ? ' e.g. ' + ly.stats.mismatches.slice(0, 5).join('; ') : ''}`);

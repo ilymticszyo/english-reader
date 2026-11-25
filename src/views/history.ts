@@ -4,15 +4,19 @@ import { loadClassicsIndex, loadIndex } from '../data.ts';
 import { readCounts } from '../shared/history.ts';
 import { LEVELS } from '../shared/types.ts';
 import { getProgress } from '../store.ts';
+import { getSongs } from '../lyrics-store.ts';
+import { songKey } from '../shared/lyrics.ts';
 
 export type Pools = Record<string, string[]>;
-export const POOL_LABEL: Record<string, string> = { B1: 'B1', B2: 'B2', C1: 'C1', classics: '名著' };
+export const POOL_LABEL: Record<string, string> = { B1: 'B1', B2: 'B2', C1: 'C1', classics: '名著', lyrics: '歌词' };
 
-export async function loadPools(): Promise<Pools> {
+/** withLyrics: add a 歌词 line (songs on this device) when there are any — the settings page only */
+export async function loadPools(withLyrics = false): Promise<Pools> {
   const [idx, cl] = await Promise.all([loadIndex(), loadClassicsIndex().catch(() => ({ excerpts: [] as { id: string }[] }))]);
   const pools: Pools = {};
   for (const lv of LEVELS) pools[lv] = idx.articles.filter((a) => a.level === lv).map((a) => a.id);
   pools.classics = cl.excerpts.map((c) => c.id);
+  if (withLyrics && getSongs().length) pools.lyrics = getSongs().map((s) => songKey(s.id));
   return pools;
 }
 

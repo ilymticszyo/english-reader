@@ -1,0 +1,33 @@
+{
+  "type": "english-reader-lyrics",
+  "version": 1,
+  "songs": [
+    {
+      "id": "ph-002",
+      "title": "Zebra Crossing (Remix)",
+      "artist": "Anna Example",
+      "sections": [
+        { "label": "Intro", "lines": ["Stripes again, stripes again"] },
+        { "label": "Verse", "lines": ["Black and white and black again", "I count the stripes and wait for green"] }
+      ]
+    },
+    {
+      "id": "ph-004",
+      "title": "Morning Tea",
+      "artist": "",
+      "sections": [
+        { "label": "", "lines": ["The tea is hot, the cup is blue", "I sit and think of me and you"] },
+        { "label": "", "lines": ["The bird is on the garden wall", "It sings a song, that is all"] }
+      ]
+    },
+    {
+      "id": "ph-005",
+      "title": "Brand New Placeholder",
+      "artist": "The Placeholders",
+      "sections": [
+        { "label": "Verse", "lines": ["A brand new song about a cat", "Who wears a very tiny hat"] }
+      ]
+    },
+    { "id": 42, "title": 7, "sections": "nope" }
+  ]
+}

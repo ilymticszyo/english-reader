@@ -407,3 +407,37 @@ html[data-theme='dark'] .spoiler-note { background: #3d2c10; color: #ffcf7a; }
 @media (prefers-reduced-motion: reduce) { .lt-bar-fill { transition: none; } }
 .lt-credit { max-width: 720px; margin: 8px auto 0; }
 .lt-suggest .lt-actions:empty { display: none; }
+
+/* 歌词 (lyrics) */
+.ly-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ly-intro { margin-top: 0; }
+.ly-empty { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.ly-empty ul { margin: 0; padding-left: 1.2em; color: var(--muted); }
+.ly-empty .btn { align-self: flex-start; }
+.ly-sample { margin: 0; padding: 10px 12px; background: var(--surface-2); border-radius: 10px; font-size: 0.8rem; line-height: 1.45; overflow-x: auto; max-width: 100%; white-space: pre; }
+.ly-result { margin: 8px 0 12px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.ly-result.error { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.ly-invalid { margin: 6px 0 0; padding-left: 1.2em; color: var(--muted); }
+.ly-card { gap: 4px; }
+.ly-card .ci-top { display: flex; align-items: center; gap: 8px; }
+.ly-spacer { flex: 1; }
+.ly-del { margin: -10px -8px -10px 0; font-size: 1rem; opacity: 0.75; }
+.ly-del:hover { opacity: 1; }
+.ly-link { color: var(--text); text-decoration: none; display: block; }
+.ly-link:hover .ci-title { color: var(--accent); }
+.ly-card .ci-title { margin: 2px 0 0; font-size: 1.1rem; }
+.ly-foot { margin: 24px 0 8px; display: flex; justify-content: flex-end; }
+.badge.lv-A2 { background: #2e8b57; }
+.badge.lv-C2 { background: #7a3fb0; }
+.badge.ly-level.pending { background: var(--surface-2); color: var(--muted); }
+.lyrics-body .ly-section { margin: 0 0 1.4em; }
+.lyrics-body .ly-label { font-family: var(--sans); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.3em; }
+.lyrics-body .ly-line { margin: 0; line-height: 1.7; }
+.lyrics-body .ly-line.blank { height: 0.8em; }
+.ly-est { margin-top: 4px; }
+@media (max-width: 430px) {
+  .navlinks { gap: 0; }
+  .navlinks a { padding: 0 6px; font-size: 0.9rem; }
+  .topnav .iconbtn#nav-theme { min-width: 36px; padding: 0 4px; }
+  .topnav { gap: 4px; padding: 4px 6px 4px 8px; }
+}

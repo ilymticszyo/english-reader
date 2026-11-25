@@ -1,0 +1,53 @@
+{
+  "type": "english-reader-lyrics",
+  "version": 1,
+  "songs": [
+    {
+      "id": "ph-001",
+      "title": "Paper Boats on Monday",
+      "artist": "The Placeholders",
+      "sections": [
+        { "label": "Verse 1", "lines": ["I fold a little paper boat", "And put it on the rain", "It's gonna sail across the street", "Then come back home again"] },
+        { "label": "Chorus", "lines": ["Oh, the water's running down the hill", "And nothin' ever stays the same", "'Cause every Monday morning", "I write a different name"] },
+        { "label": "", "lines": ["We were running, we were laughing", "Till the yellow lights came on"] },
+        { "label": "Chorus", "lines": ["Oh, the water's running down the hill", "And nothin' ever stays the same"] }
+      ]
+    },
+    {
+      "id": "ph-002",
+      "title": "Zebra Crossing",
+      "artist": "Anna Example",
+      "sections": [
+        { "label": "Verse", "lines": ["Black and white and black again", "I count the stripes and wait for green", "The city hums a quiet tune", "The kindest street I've ever seen"] },
+        { "label": "", "lines": ["Walk with me, walk with me", "Slow and steady, one two three"] }
+      ]
+    },
+    {
+      "id": "ph-003",
+      "title": "Algorithm of the Heart",
+      "artist": "Mock Orchestra",
+      "sections": [
+        { "label": "Verse 1", "lines": ["An intricate equation of ambiguous delight", "My hypothesis collapses in the luminous night", "The paradigm is shifting and the variables collide", "A meticulous illusion that I cannot set aside"] },
+        { "label": "Bridge", "lines": ["Inexorable, ephemeral, the cadence of the rain", "Ubiquitous and quintessential, resonating pain"] }
+      ]
+    },
+    {
+      "id": "ph-004",
+      "title": "Morning Tea",
+      "artist": "",
+      "sections": [
+        { "label": "", "lines": ["The tea is hot, the cup is blue", "I sit and think of me and you"] },
+        { "label": "", "lines": ["The bird is on the garden wall", "It sings a song, that is all"] }
+      ]
+    },
+    {
+      "title": "Untitled Hum",
+      "artist": "Nobody In Particular",
+      "sections": [
+        { "label": "Hook", "lines": ["La la la, we wanna go", "Yeah yeah, take it slow"] }
+      ]
+    },
+    { "id": "bad-1", "artist": "No Title Band", "sections": [{ "label": "", "lines": ["a line without a title"] }] },
+    { "id": "bad-2", "title": "No Lines", "artist": "Empty", "sections": [] }
+  ]
+}

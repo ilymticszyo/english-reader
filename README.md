@@ -132,6 +132,25 @@ npm run screenshots
 - **导出 / 导入**：`{ schema: 4, app: 'english-reader', exportedAt, history, vocab, review, levelTest, settings }`。导入仍只合并：自测记录按 `takenAt` 取并集（同一次测试不会重复，本机的那份优先），无效条目丢弃。schema 3 / 2 / 1 和没有版本号的旧生词本文件照常合并，本机的自测记录不变。**注意：0.7.0 及更早版本读不了 schema 4 的文件**（会提示先更新应用）。
 - 纯逻辑在 `src/shared/leveltest.ts`（单元测试 `scripts/test-unit.ts`），构建 `scripts/lib/leveltest.ts`，页面 `src/views/leveltest.ts`、`src/views/level-hint.ts`；截图 `node scripts/screenshots-leveltest.mjs` → `screenshots/leveltest-*.png`（只写自己的文件）。
 
+## 歌词（0.9.0，#/lyrics）
+
+顶部导航「歌词」。**本站不带任何歌词**（歌词受版权保护、仓库是公开的）：用户导入自己整理的 JSON 文件，只存在本机浏览器里。
+
+- **导入格式**：`{ "type": "english-reader-lyrics", "version": 1, "songs": [{ "id": "qq-…", "title": "…", "artist": "…", "sections": [{ "label": "Verse 1", "lines": ["…", "…"] }] }] }`。`title` 和至少一行英文必填；`artist`、`id` 可选（没有 `id` 时按「歌名|歌手」生成稳定的 `gen-…`）；`label` 可为空。
+  - 类型不对 / 版本不对（含更高版本）/ 不是 JSON / 误选了生词本备份 → 整个文件被拒绝，给出中文原因，本机数据不变。
+  - 单首无效（缺歌名、没有段落、行不是文本、没有英文单词、超长…）→ 跳过并列出原因；结果显示「新增 N 首，更新 N 首，内容未变 N 首，跳过无效 N 首」。同一文件里重复的 id 以最后一个为准。
+  - **合并**：同 id 覆盖（歌名、歌手、歌词），保留原来的位置和首次导入时间；内容完全相同的算「未变」。
+  - 存储写入是全有或全无：空间不足时一首都不导入，并提示需要多少空间。34 首的示例文件约 82 KB，存进 localStorage 约 130 KB。
+- **存储**：`localStorage` 的 `ra:v1:lyrics = { v: 1, songs: [{ id, title, artist, sections, importedAt, updatedAt }] }`。这是一个新的独立键，**不需要升级 `ra:v1:meta.schema`（仍是 4）**；损坏的值按空列表处理。
+- **不导出**：歌词不进生词本 / 阅读记录的导出文件（`schema` 仍是 4，没有新增导出字段）。来自歌词的阅读记录（键 `ly:<歌曲 id>`）和生词（例句 = 那一行歌词，来源 `ly:<id>`）照常导出、导入。设置页、关于页和歌词页都写明歌词只在本机。
+- **阅读**：与文章同一套点词查词卡片、生词本、自动收词、生词高亮、阅读记录（打开即「在读」、记住位置、读到底自动已读、手动标记）。段落标题（Verse / Chorus…）照原样显示，`label` 为空的段只留空行；每行歌词单独一行。上一首 / 下一首按列表当前的排序和搜索。
+- **唱词写法**：`nothin'`→nothing、`'cause`→because、`gonna`、`y'all`、`c'mon`、衬词（la、ooh、doh…）等，见 `content/informal-words.json`（只给歌词用，不影响文章和名著）。
+- **歌词词典**：`public/data/lyrics/dict.json`（构建生成，`scripts/lib/lyrics-dict.ts`）= 文章 / 名著词典之外，ECDICT 中带 CEFR 等级或词频前 20000 的词条及其词形（每条最多 3 个义项；较生僻的词不带词形表），加上口语 / 唱词表。约 3 MB（gzip 约 0.85 MB），只在打开歌词时加载，Service Worker 预缓存，离线可用。示例 34 首歌约 1.1 万个词，能查到释义的占 99.3%（剩下的基本是人名地名和拼写错误）。
+- **难度估计**：与构建时给文章算覆盖率的规则相同：数出每个词（人名、查不到的词不计）在 CEFR 词表中的等级，取覆盖率达标的最低级别：A2 / B1 / B2 需 ≥ 97%，C1 需 ≥ 94%，都不达标为 C2。悬停徽章可看各级覆盖率和较难的词。
+- **列表**：歌名 + 歌手、难度徽章、阅读状态；按「最近导入 / 歌名 / 歌手 / 难度」排序，按歌名或歌手搜索；🗑 删除单首（可撤销），「清空全部歌词」需确认（也可撤销）。删除歌曲不会删除它的阅读记录和生词；指向已删除歌曲的链接显示说明页，生词本里来源显示「歌词（已从本机删除）」，重新导入同一文件后恢复。
+- **复习**：「生词复习」的来源筛选多了「歌词」；卡片背面显示「出自：歌词 · 歌名 — 歌手」并链接回那一行。
+- 纯逻辑 `src/shared/lyrics.ts`（单元测试在 `scripts/test-unit.ts`），存储 `src/lyrics-store.ts`，页面 `src/views/lyrics.ts`、`src/views/song.ts`。测试与截图只用自编的占位歌词 `tests/fixtures/placeholder-lyrics*.json`；截图 `node scripts/screenshots-lyrics.mjs` → `screenshots/lyrics-*.png`。`.gitignore` 挡住了 `lyrics/` 和 `*lyric*.json`（占位文件除外），**不要把真实歌词放进仓库**。
+
 ## 目录结构
 
 ```
@@ -139,6 +158,7 @@ content/
   articles/*.md           文章源文件（frontmatter + 正文，段落以空行分隔）
   leveltest/reading.json  难度自测的阅读题（引用文章段落 + 原创题目）
   lemma-overrides.json    所有人工修正的唯一入口：lemma / lexicalizedIng / lexicalizedAdj / formSelfFirst / cefr / leadDefs / terms
+  informal-words.json     歌词阅读器用的口语 / 唱词写法（gonna、'cause、衬词…）
 data-src/
   ecdict.csv              （gitignore，自动下载）
   cefr/                   CEFR-J 词表 + Octanove C1/C2 词表（用于词的 CEFR 等级）
@@ -146,7 +166,7 @@ scripts/
   build-data.ts           构建期数据管线：解析文章 → 分词 → 词元还原 → 裁剪词典 → 校验 → 输出 JSON + 报告
   make-sw.mjs, sw-template.js  生成 Service Worker 预缓存清单
   package-zip.mjs         打包 dist → english-reader-dist.zip
-  lib/ecdict.ts, articles.ts, classics.ts, leveltest.ts
+  lib/ecdict.ts, articles.ts, classics.ts, leveltest.ts, lyrics-dict.ts
   test-lemma.ts           词形还原回归测试（用完整 ECDICT）
   e2e.mjs                 Playwright 端到端测试；screenshots.mjs 截图；static-server.mjs
 src/
@@ -154,10 +174,13 @@ src/
   shared/types.ts
   shared/history.ts       阅读记录 + 备份格式（纯函数）
   shared/review.ts        生词复习：间隔重复排期、今日待复习、筛选、复习数据合并（纯函数）
+  shared/lyrics.ts        歌词：导入文件校验、合并、难度估计、列表排序搜索（纯函数）
+  lyrics-store.ts         歌词存储（ra:v1:lyrics，只在本机）
   main.ts, router.ts, store.ts(localStorage), data.ts, popup.ts, tts.ts, dom.ts, pwa.ts, backup-ui.ts
-  views/list.ts reader.ts words.ts review.ts due.ts settings.ts about.ts classics.ts classic-reader.ts history.ts
+  views/list.ts reader.ts words.ts review.ts due.ts settings.ts about.ts classics.ts classic-reader.ts history.ts lyrics.ts song.ts
   style.css
 tests/lemma-cases.json    回归用例
+tests/fixtures/placeholder-lyrics*.json  自编的占位歌词（测试 / 截图 / live-check 用，不是真实歌词）
 public/data/              （生成物，gitignore）index.json、articles/*.json、dict/forms.json、dict/entries-{b1,b2,c1}.json
 screenshots/              截图（npm run screenshots）
 ```

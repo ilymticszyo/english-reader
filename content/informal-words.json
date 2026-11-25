@@ -1,0 +1,332 @@
+{
+  "_comment": "Informal / sung forms for the 歌词 (lyrics) reader only. key = the form as written (lower case, straight apostrophe; a leading apostrophe means the elided form, e.g. 'cause). zh = card text; full = the standard form it stands for (looked up for the level estimate); cefr = level used for the estimate. Never used by articles or classics.",
+  "words": {
+    "gonna": {
+      "zh": "（口语）= going to，将要；打算",
+      "full": "going to",
+      "cefr": "A1"
+    },
+    "wanna": {
+      "zh": "（口语）= want to，想要",
+      "full": "want to",
+      "cefr": "A1"
+    },
+    "gotta": {
+      "zh": "（口语）= (have) got to，必须；= got a，有一个",
+      "full": "got to",
+      "cefr": "A1"
+    },
+    "ain't": {
+      "zh": "（口语）= am not / is not / are not / has not / have not，不是；没有",
+      "full": "is not",
+      "cefr": "A2"
+    },
+    "y'all": {
+      "zh": "（美国南方口语）= you all，你们大家",
+      "full": "you all",
+      "cefr": "A2"
+    },
+    "ya": {
+      "zh": "（口语）= you，你；你们",
+      "full": "you",
+      "cefr": "A1"
+    },
+    "tryna": {
+      "zh": "（口语）= trying to，试图；想要",
+      "full": "trying to",
+      "cefr": "A2"
+    },
+    "kinda": {
+      "zh": "（口语）= kind of，有点儿",
+      "full": "kind of",
+      "cefr": "A2"
+    },
+    "sorta": {
+      "zh": "（口语）= sort of，有点儿",
+      "full": "sort of",
+      "cefr": "A2"
+    },
+    "outta": {
+      "zh": "（口语）= out of，从……出来",
+      "full": "out of",
+      "cefr": "A1"
+    },
+    "lemme": {
+      "zh": "（口语）= let me，让我",
+      "full": "let me",
+      "cefr": "A1"
+    },
+    "gimme": {
+      "zh": "（口语）= give me，给我",
+      "full": "give me",
+      "cefr": "A1"
+    },
+    "imma": {
+      "zh": "（口语）= I'm going to，我要……",
+      "full": "I am going to",
+      "cefr": "A2"
+    },
+    "i'mma": {
+      "zh": "（口语）= I'm going to，我要……",
+      "full": "I am going to",
+      "cefr": "A2"
+    },
+    "oughta": {
+      "zh": "（口语）= ought to，应该",
+      "full": "ought to",
+      "cefr": "B1"
+    },
+    "dunno": {
+      "zh": "（口语）= (I) don't know，（我）不知道",
+      "full": "don't know",
+      "cefr": "A1"
+    },
+    "cuz": {
+      "zh": "（口语）= because，因为",
+      "full": "because",
+      "cefr": "A1"
+    },
+    "coz": {
+      "zh": "（口语）= because，因为",
+      "full": "because",
+      "cefr": "A1"
+    },
+    "'cause": {
+      "zh": "（口语）= because，因为",
+      "full": "because",
+      "cefr": "A1"
+    },
+    "'cos": {
+      "zh": "（口语）= because，因为",
+      "full": "because",
+      "cefr": "A1"
+    },
+    "'til": {
+      "zh": "= until，直到",
+      "full": "until",
+      "cefr": "A2"
+    },
+    "til": {
+      "zh": "= until，直到",
+      "full": "until",
+      "cefr": "A2"
+    },
+    "'bout": {
+      "zh": "（口语）= about，关于；大约",
+      "full": "about",
+      "cefr": "A1"
+    },
+    "'round": {
+      "zh": "（口语）= around，在……周围",
+      "full": "around",
+      "cefr": "A1"
+    },
+    "'em": {
+      "zh": "（口语）= them，他们；它们",
+      "full": "them",
+      "cefr": "A1"
+    },
+    "tho": {
+      "zh": "（口语）= though，虽然；不过",
+      "full": "though",
+      "cefr": "B1"
+    },
+    "thru": {
+      "zh": "（美式非正式拼写）= through，穿过；通过",
+      "full": "through",
+      "cefr": "A2"
+    },
+    "nah": {
+      "zh": "（口语）= no，不",
+      "full": "no",
+      "cefr": "A1"
+    },
+    "yeah": {
+      "zh": "（口语）= yes，是的；对",
+      "full": "yes",
+      "cefr": "A1"
+    },
+    "yea": {
+      "zh": "（口语）= yeah / yes，是的",
+      "full": "yes",
+      "cefr": "A1"
+    },
+    "yo": {
+      "zh": "（感叹，打招呼）喂；嘿",
+      "cefr": "A1"
+    },
+    "oh": {
+      "zh": "（感叹）哦；啊",
+      "cefr": "A1"
+    },
+    "ooh": {
+      "zh": "（感叹，惊讶或赞叹）哦",
+      "cefr": "A1"
+    },
+    "oooh": {
+      "zh": "（感叹）哦",
+      "cefr": "A1"
+    },
+    "whoa": {
+      "zh": "（感叹）哇；（叫停）吁",
+      "cefr": "A2"
+    },
+    "woah": {
+      "zh": "（感叹，whoa 的另一种拼写）哇",
+      "cefr": "A2"
+    },
+    "hey": {
+      "zh": "（感叹，打招呼）嘿",
+      "cefr": "A1"
+    },
+    "uh": {
+      "zh": "（感叹，犹豫）呃",
+      "cefr": "A1"
+    },
+    "ah": {
+      "zh": "（感叹）啊",
+      "cefr": "A1"
+    },
+    "mm": {
+      "zh": "（哼唱声）嗯",
+      "cefr": "A1"
+    },
+    "hmm": {
+      "zh": "（沉吟声）嗯",
+      "cefr": "A1"
+    },
+    "la": {
+      "zh": "（哼唱的衬词）啦",
+      "cefr": "A1"
+    },
+    "na": {
+      "zh": "（哼唱的衬词）呐",
+      "cefr": "A1"
+    },
+    "da": {
+      "zh": "（哼唱的衬词）哒",
+      "cefr": "A1"
+    },
+    "doo": {
+      "zh": "（哼唱的衬词）嘟",
+      "cefr": "A1"
+    },
+    "ay": {
+      "zh": "（感叹）哎",
+      "cefr": "A1"
+    },
+    "ayy": {
+      "zh": "（感叹）哎",
+      "cefr": "A1"
+    },
+    "eh": {
+      "zh": "（感叹，征询）呃；是吧",
+      "cefr": "A1"
+    },
+    "huh": {
+      "zh": "（感叹，疑问）啊？",
+      "cefr": "A1"
+    },
+    "alright": {
+      "zh": "= all right，好的；没问题",
+      "full": "all right",
+      "cefr": "A1"
+    },
+    "okay": {
+      "zh": "好的；可以；没问题",
+      "full": "okay",
+      "cefr": "A1"
+    },
+    "mama": {
+      "zh": "（口语）妈妈；（歌词中也指）宝贝、女人",
+      "full": "mother",
+      "cefr": "A1"
+    },
+    "babe": {
+      "zh": "（口语，称呼）宝贝；亲爱的",
+      "full": "baby",
+      "cefr": "A2"
+    },
+    "c'mon": {
+      "zh": "（口语）= come on，来吧；快点；得了吧",
+      "full": "come on",
+      "cefr": "A1"
+    },
+    "gon": {
+      "zh": "（口语）= gonna / going to，将要",
+      "full": "going to",
+      "cefr": "A1"
+    },
+    "s'posed": {
+      "zh": "（口语）= supposed，应该；被认为",
+      "full": "supposed",
+      "cefr": "B1"
+    },
+    "whatcha": {
+      "zh": "（口语）= what are you / what do you / what have you，你（在）……什么",
+      "full": "what are you",
+      "cefr": "A2"
+    },
+    "gotcha": {
+      "zh": "（口语）= got you，明白了；逮到你了",
+      "full": "got you",
+      "cefr": "A2"
+    },
+    "momma": {
+      "zh": "（口语）= mama，妈妈",
+      "full": "mother",
+      "cefr": "A1"
+    },
+    "yup": {
+      "zh": "（口语）= yes，是的",
+      "full": "yes",
+      "cefr": "A1"
+    },
+    "nope": {
+      "zh": "（口语）= no，不",
+      "full": "no",
+      "cefr": "A1"
+    },
+    "aah": {
+      "zh": "（感叹/哼唱）啊",
+      "cefr": "A1"
+    },
+    "ahh": {
+      "zh": "（感叹/哼唱）啊",
+      "cefr": "A1"
+    },
+    "aww": {
+      "zh": "（感叹，怜爱）哦～",
+      "cefr": "A1"
+    },
+    "mmm": {
+      "zh": "（哼唱声）嗯",
+      "cefr": "A1"
+    },
+    "mwah": {
+      "zh": "（亲吻声）么啊",
+      "cefr": "A1"
+    },
+    "doh": {
+      "zh": "（哼唱的衬词）哆",
+      "cefr": "A1"
+    },
+    "woo": {
+      "zh": "（欢呼）呜～",
+      "cefr": "A1"
+    },
+    "hoo": {
+      "zh": "（哼唱的衬词）呼",
+      "cefr": "A1"
+    },
+    "oo": {
+      "zh": "（哼唱的衬词）呜",
+      "cefr": "A1"
+    },
+    "bout": {
+      "zh": "（口语）= about，关于；大约",
+      "full": "about",
+      "cefr": "A1"
+    }
+  }
+}

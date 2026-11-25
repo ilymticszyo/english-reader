@@ -1,3 +1,4 @@
+// Unit tests for the reading history (+ 歌词 lyrics import / merge / level estimate, src/shared/lyrics.ts)
 // Unit tests for the reading history (阅读记录) storage, migration, merge and backup file format (src/shared/history.ts)
 // the vocabulary review scheduler (生词复习, src/shared/review.ts) and the level self-test (难度自测, src/shared/leveltest.ts).
 //   npm run test:unit
@@ -8,6 +9,8 @@ import { EASE_MAX, EASE_MIN, EASE_START, MAX_INTERVAL, NEW_PER_DAY, addDays, day
 import type { Grade, ReviewMap, ReviewRecord } from '../src/shared/review.ts';
 import { BANDS, BAND_PASS, DOWN_RATE, MAX_RESULTS, MIN_READ, PSEUDO_N, READ_PASS, RETAKE_DAYS, RETAKE_READ, UP_RATE, UP_READ, VOCAB_PER_BAND, correct, estimateOf, levelStats, makePlan, mergeResults, normalizeResult, normalizeResults, readingLevel, rng, scoreTest, suggest, vocabLevel, vocabSize } from '../src/shared/leveltest.ts';
 import type { Answers, LevelTestData, TestPlan } from '../src/shared/leveltest.ts';
+import { COVERAGE_NEED, LIMITS, LyricsFormatError, estimateLevel, filterSongs, flatLines, hashId, isSongKey, lineCountOf, lyricCandidates, mergeSongs, normalizeStore, parseLyricsFile, songHref, songIdOf, songKey, validateSong, wordCountOf } from '../src/shared/lyrics.ts';
+import type { Song, SongInput } from '../src/shared/lyrics.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -579,5 +582,158 @@ if (existsSync(built)) {
 }
 }
 
-console.log(`unit (reading history / backup / review / level test): ${n - fails}/${n} passed`);
+// ---- 歌词 (lyrics): import file, validation, merge, sections, level estimate, list (placeholder lyrics only)
+{
+const FIX = JSON.parse(readFileSync(resolve(import.meta.dirname, '../tests/fixtures/placeholder-lyrics.json'), 'utf8'));
+const FIX2 = readFileSync(resolve(import.meta.dirname, '../tests/fixtures/placeholder-lyrics-update.json'), 'utf8');
+const file = (songs: unknown[], o: Record<string, unknown> = {}) => JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs, ...o });
+const S = (o: Record<string, unknown> = {}) => ({ id: 'x-1', title: 'Song', artist: 'Band', sections: [{ label: 'Verse', lines: ['Hello there my friend'] }], ...o });
+const msg = (fn: () => unknown) => { try { fn(); } catch (e) { ok(e instanceof LyricsFormatError, 'LyricsFormatError'); return (e as Error).message; } throw new Error('did not throw'); };
+
+t('lyrics: fixture parses: 5 valid songs, 2 invalid with reasons, a song without id gets a stable generated id', () => {
+  const p = parseLyricsFile(JSON.stringify(FIX));
+  eq([p.songs.length, p.invalid.length, p.total], [5, 2, 7]);
+  eq(p.invalid.map((x) => x.index), [5, 6]);
+  ok(/title/.test(p.invalid[0].reason) && /sections/.test(p.invalid[1].reason));
+  const gen = p.songs.find((s) => s.title === 'Untitled Hum')!;
+  ok(/^gen-[0-9a-z]+$/.test(gen.id));
+  eq(parseLyricsFile(JSON.stringify(FIX)).songs.find((s) => s.title === 'Untitled Hum')!.id, gen.id);
+  eq(gen.id, `gen-${hashId('untitled hum|nobody in particular')}`);
+});
+t('lyrics: wrong file → clear errors (not JSON, not an object, backup file, wrong type, newer / missing version, no songs)', () => {
+  ok(/JSON/.test(msg(() => parseLyricsFile('{oops'))));
+  ok(/对象/.test(msg(() => parseLyricsFile('[1,2]'))));
+  ok(/备份文件/.test(msg(() => parseLyricsFile(JSON.stringify({ schema: 4, app: 'english-reader', vocab: {} })))));
+  ok(/english-reader-lyrics/.test(msg(() => parseLyricsFile(JSON.stringify({ type: 'playlist', version: 1, songs: [] })))));
+  ok(/"playlist"/.test(msg(() => parseLyricsFile(JSON.stringify({ type: 'playlist', version: 1, songs: [] })))));
+  ok(/版本 2.*更新/.test(msg(() => parseLyricsFile(file([], { version: 2 })))));
+  ok(/不支持的歌词文件版本/.test(msg(() => parseLyricsFile(file([], { version: '1' })))));
+  ok(/不支持的歌词文件版本/.test(msg(() => parseLyricsFile(JSON.stringify({ type: 'english-reader-lyrics', songs: [] })))));
+  ok(/songs/.test(msg(() => parseLyricsFile(JSON.stringify({ type: 'english-reader-lyrics', version: 1 })))));
+  eq(parseLyricsFile('\uFEFF' + file([S()])).songs.length, 1); // BOM
+});
+t('lyrics: the backup importer refuses a lyrics file with a pointer to the 歌词 page', () => throws(() => parseBackupText(file([S()])), /歌词/));
+t('lyrics: validation reasons', () => {
+  const r = (o: unknown) => { const v = validateSong(o); return 'reason' in v ? v.reason : ''; };
+  ok(r(null) && r([]) && r('x'));
+  ok(/title/.test(r(S({ title: '  ' }))));
+  ok(/artist/.test(r(S({ artist: 5 }))));
+  ok(/id/.test(r(S({ id: { a: 1 } }))));
+  ok(/id 太长/.test(r(S({ id: 'x'.repeat(LIMITS.id + 1) }))));
+  ok(/sections/.test(r(S({ sections: 'abc' }))));
+  ok(/段落格式/.test(r(S({ sections: [{ label: 'x' }] }))));
+  ok(/label/.test(r(S({ sections: [{ label: 3, lines: ['a b'] }] }))));
+  ok(/歌词行不是文本/.test(r(S({ sections: [{ label: '', lines: ['ok', 7] }] }))));
+  ok(/没有歌词行/.test(r(S({ sections: [{ label: 'x', lines: ['', '   '] }] }))));
+  ok(/英文单词/.test(r(S({ sections: [{ label: '', lines: ['你好世界', '123'] }] }))));
+  ok(/行太多/.test(r(S({ sections: [{ label: '', lines: Array.from({ length: LIMITS.lines + 1 }, () => 'la') }] }))));
+  eq(r(S({ artist: undefined })), '');
+  eq(r(S({ id: 123 })), '');
+});
+t('lyrics: normalisation: whitespace, embedded line breaks, blank lines (kept once inside, trimmed at the ends), empty sections dropped', () => {
+  const v = validateSong(S({ title: '  A   Title ', artist: null, sections: [
+    { label: ' Verse 1 ', lines: ['', 'one\r\ntwo', '', '', 'three  four ', ''] },
+    { label: 'Empty', lines: [] },
+    { lines: ['five'] },
+  ] }));
+  ok('song' in v);
+  const s = (v as { song: SongInput }).song;
+  eq(s.title, 'A Title');
+  eq(s.artist, '');
+  eq(s.sections, [{ label: 'Verse 1', lines: ['one', 'two', '', 'three four'] }, { label: '', lines: ['five'] }]);
+  eq(flatLines(s).map((l) => [l.p, l.sec, l.text]), [[0, 0, 'one'], [1, 0, 'two'], [2, 0, ''], [3, 0, 'three four'], [4, 1, 'five']]);
+  eq([lineCountOf(s), wordCountOf(s)], [4, 5]);
+});
+t('lyrics: duplicate ids inside one file → the last one wins', () => {
+  const p = parseLyricsFile(file([S({ title: 'First' }), S({ id: 'y' }), S({ title: 'Second' })]));
+  eq(p.songs.map((s) => [s.id, s.title]), [['y', 'Song'], ['x-1', 'Second']]);
+  eq(p.duplicates, 1);
+});
+t('lyrics: merge: new ids appended, same id overwrites, identical content is unchanged, importedAt kept', () => {
+  const a = parseLyricsFile(JSON.stringify(FIX)).songs;
+  const m1 = mergeSongs([], a, 100);
+  eq([m1.added, m1.updated, m1.unchanged], [5, 0, 0]);
+  ok(m1.songs.every((s) => s.importedAt === 100 && s.updatedAt === 100));
+  const b = parseLyricsFile(FIX2);
+  eq(b.invalid.length, 1);
+  const m2 = mergeSongs(m1.songs, b.songs, 200);
+  eq([m2.added, m2.updated, m2.unchanged], [1, 1, 1]);
+  eq(m2.songs.length, 6);
+  const z = m2.songs.find((s) => s.id === 'ph-002')!;
+  eq([z.title, z.importedAt, z.updatedAt, z.sections[0].label], ['Zebra Crossing (Remix)', 100, 200, 'Intro']);
+  eq(m2.songs.find((s) => s.id === 'ph-004')!.updatedAt, 100);
+  eq(m2.songs.map((s) => s.id).indexOf('ph-002'), 1); // position kept
+  eq(m2.songs.at(-1)!.id, 'ph-005');
+  eq(m1.songs.find((s) => s.id === 'ph-002')!.title, 'Zebra Crossing'); // input not mutated
+});
+t('lyrics: stored value is normalised; junk and duplicate ids dropped, never throws', () => {
+  const songs = mergeSongs([], parseLyricsFile(JSON.stringify(FIX)).songs, 5).songs;
+  eq(normalizeStore({ v: 1, songs }), songs);
+  eq(normalizeStore({ v: 1, songs: [...songs, songs[0], { title: '' }, 7] }).length, 5);
+  eq(normalizeStore(null), []);
+  eq(normalizeStore('x'), []);
+  eq(normalizeStore({ v: 1, songs: [S()] })[0].importedAt, 0);
+});
+t('lyrics: history / vocab keys and links', () => {
+  eq(songKey('qq-0022AbC'), 'ly:qq-0022AbC');
+  ok(isSongKey('ly:qq-1') && !isSongKey('b1-001') && !isSongKey('cl-001'));
+  eq(songIdOf('ly:qq-1'), 'qq-1');
+  eq(songHref('a b/c?'), '#/lyrics/a%20b%2Fc%3F');
+  eq(poolOf('ly:qq-1'), 'lyrics');
+  ok(matchesFilter(W({ ctx: [{ a: 'ly:x', v: 1, p: 0, s: 'x', form: 'x', at: 1 }] }), { pool: 'lyrics' }));
+  ok(!matchesFilter(W({ ctx: [{ a: 'b1-001', v: 1, p: 0, s: 'x', form: 'x', at: 1 }] }), { pool: 'lyrics' }));
+});
+t('lyrics: sung spellings → dictionary keys to try', () => {
+  const c = (line: string, w: string) => { const i = line.indexOf(w); return lyricCandidates(line, i, i + w.length); };
+  eq(c("And nothin' ever stays", 'nothin'), ['nothing', 'nothin']);
+  eq(c('And nothin ever stays', 'nothin'), ['nothin', 'nothing']);
+  eq(c("'Cause every Monday", 'Cause'), ["'Cause", 'Cause']);
+  eq(c("rock 'til dawn", 'til'), ["'til", 'til']);
+  eq(c("the cat's bowl", 's'), ['s']); // an apostrophe inside a word is not an elision
+  eq(c('a robin sings', 'robin'), ['robin', 'robing']);
+  eq(c('I win', 'win'), ['win']);
+});
+t('lyrics: level estimate uses the article coverage rule (97 % up to B2, 94 % at C1); names / unknown tokens skipped', () => {
+  eq(COVERAGE_NEED, { A2: 0.97, B1: 0.97, B2: 0.97, C1: 0.94 });
+  const T = (lv: string | undefined, n: number, word = 'w') => Array.from({ length: n }, () => ({ cefr: lv, word }));
+  eq(estimateLevel([...T('A1', 97), ...T('B2', 3)]).level, 'A2');
+  eq(estimateLevel([...T('A1', 96), ...T('B2', 4)]).level, 'B2');
+  eq(estimateLevel([...T('A2', 90), ...T('B1', 7), ...T('C1', 3)]).level, 'B1');
+  const c1 = estimateLevel([...T('B1', 90), ...T('C1', 5), ...T(undefined, 5, 'zork')]);
+  eq([c1.level, c1.coverage.C1, c1.coverage.B2], ['C1', 0.95, 0.9]);
+  eq(c1.hard, ['zork']);
+  eq(estimateLevel([...T('B1', 90), ...T('C2', 10, 'quixotic')]).level, 'C2');
+  const sk = estimateLevel([...T('A1', 50), { skip: true }, { skip: true }]);
+  eq([sk.level, sk.counted, sk.skipped], ['A2', 50, 2]);
+  eq(estimateLevel([]).level, 'A2');
+  eq(estimateLevel([...T('A1', 99), ...T('B2', 1, 'sail')]).hard, ['sail']);
+});
+t('lyrics: list search (title / artist, case-insensitive) and sorts', () => {
+  const songs: Song[] = mergeSongs([], parseLyricsFile(JSON.stringify(FIX)).songs, 10).songs;
+  songs[2].updatedAt = 50;
+  const ids = (q: string, sort: Parameters<typeof filterSongs>[2], lv?: (s: Song) => string | undefined) => filterSongs(songs, q, sort, lv).map((s) => s.id);
+  eq(ids('zebra', 'recent'), ['ph-002']);
+  eq(ids('PLACEHOLDERS', 'recent'), ['ph-001']);
+  eq(ids('nothing matches', 'title'), []);
+  eq(ids('', 'recent').slice(0, 2), ['ph-003', 'ph-001']);
+  eq(filterSongs(songs, '', 'title').map((s) => s.title), ['Algorithm of the Heart', 'Morning Tea', 'Paper Boats on Monday', 'Untitled Hum', 'Zebra Crossing']);
+  eq(filterSongs(songs, '', 'artist').map((s) => s.artist), ['', 'Anna Example', 'Mock Orchestra', 'Nobody In Particular', 'The Placeholders']);
+  const LV: Record<string, string> = { 'ph-001': 'B1', 'ph-002': 'B1', 'ph-003': 'C2', 'ph-004': 'A2' };
+  eq(ids('', 'level', (s) => LV[s.id]), ['ph-004', 'ph-001', 'ph-002', 'ph-003', songs[4].id]); // unknown level last
+});
+
+// the built lyrics dictionary (public/data/lyrics/dict.json), when present
+const lyBuilt = resolve(import.meta.dirname, '../public/data/lyrics/dict.json');
+if (existsSync(lyBuilt)) {
+  const D = JSON.parse(readFileSync(lyBuilt, 'utf8'));
+  t('built lyrics dictionary: informal forms with a level and a card text; general words; < 3.5 MB', () => {
+    for (const k of ['gonna', 'wanna', "'cause", "y'all", 'ooh']) ok(D.informal[k] && D.entries[k]?.d[0]?.zh, k);
+    ok(Object.keys(D.entries).length > 5000 && Object.keys(D.forms).length > 5000);
+    ok(readFileSync(lyBuilt).length < 3.5 * 1024 * 1024);
+    ok(Object.values(D.entries).every((e: any) => e.d.length >= 1 && e.d.length <= 3));
+  });
+}
+}
+
+console.log(`unit (reading history / backup / review / level test / lyrics): ${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);

@@ -1,6 +1,6 @@
 // End-to-end test: serves dist/ and drives it with headless Chromium.   Usage: npm run build && npm run test:e2e
 import { chromium } from 'playwright';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { serve } from './static-server.mjs';
@@ -1268,6 +1268,275 @@ try {
     await page.context().close();
   }
 
+  // ------------------------------------------------------------ 歌词 (lyrics) — placeholder fixtures only, never real lyrics
+  section('Y: lyrics (歌词): empty state, import + validation, merge, list sort / search, reader, lookup + vocab, history, review source, delete / undo / clear, export, quota, mobile');
+  {
+    const FIX = resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json');
+    const FIX2 = resolve(ROOT, 'tests/fixtures/placeholder-lyrics-update.json');
+    const lyW = (p, text, nth = 0) => p.locator('#song-body .w', { hasText: new RegExp(`^${text}$`) }).nth(nth);
+    const cardTitles = (p) => p.locator('.ly-card .ci-title').allInnerTexts();
+    const stored = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:lyrics') || 'null'));
+    page = await newPage();
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('#ly-empty');
+    check('Y: nav has 歌词 (active on #/lyrics)', (await page.locator('.navlinks a[data-nav="lyrics"]').innerText()) === '歌词' && (await page.locator('.navlinks a[data-nav="lyrics"]').getAttribute('aria-current')) === 'page');
+    const emptyTxt = await page.locator('#ly-empty').innerText();
+    check('Y: empty state explains the import format (type, version, title, sections, label, id merge) + import button', /english-reader-lyrics/.test(emptyTxt) && /"version": 1/.test(emptyTxt) && /sections/.test(emptyTxt) && /label/.test(emptyTxt) && /id 相同/.test(emptyTxt) && (await page.locator('#ly-empty .ly-import').count()) === 1 && (await page.locator('.ly-card').count()) === 0);
+    check('Y: the page says lyrics stay on this device and are not exported', /只保存在这台设备/.test(await page.locator('.ly-intro').innerText()) && /不包含在/.test(await page.locator('.ly-intro').innerText()));
+    // wrong files: nothing stored, clear message
+    const bad = [
+      ['not JSON', '{nope', /不是有效的 JSON/],
+      ['wrong type', JSON.stringify({ type: 'playlist', version: 1, songs: [] }), /english-reader-lyrics/],
+      ['newer version', JSON.stringify({ type: 'english-reader-lyrics', version: 2, songs: [] }), /版本 2.*更新/],
+      ['a vocab backup', JSON.stringify({ schema: 4, app: 'english-reader', vocab: {} }), /备份文件/],
+    ];
+    for (const [name, text, re] of bad) {
+      writeFileSync('/tmp/er-ly-bad.json', text);
+      await page.setInputFiles('#ly-file', '/tmp/er-ly-bad.json');
+      await page.waitForSelector('#ly-import-result.error');
+      const t = await page.locator('#ly-import-result').innerText();
+      check(`Y: rejects ${name} with a clear message, stores nothing`, re.test(t) && (await stored(page)) === null, t);
+    }
+    // import the placeholder fixture
+    await page.setInputFiles('#ly-file', FIX);
+    await page.waitForSelector('#ly-import-result:not(.error)');
+    const rep = await page.locator('#ly-import-result').innerText();
+    check('Y: import reports added / updated / skipped invalid (+ reasons)', /新增 5 首，更新 0 首，跳过无效 2 首/.test(rep) && /第 6 首.*title/.test(rep) && /第 7 首「No Lines」.*sections/.test(rep), rep.replace(/\n/g, ' | '));
+    check('Y: 5 songs listed and stored in ra:v1:lyrics', (await page.locator('.ly-card').count()) === 5 && (await stored(page)).songs.length === 5 && /本机共 5 首/.test(await page.locator('#ly-summary').innerText()));
+    await page.waitForFunction(() => document.querySelectorAll('.ly-card .ly-level').length === 5 && !document.querySelector('.ly-level.pending'), null, { timeout: 20000 });
+    const lv = Object.fromEntries(await page.evaluate(() => [...document.querySelectorAll('.ly-card')].map((c) => [c.dataset.id, c.querySelector('.ly-level').textContent])));
+    check('Y: CEFR level estimated per song (simple song A2, hard-vocabulary song C1/C2) with the coverage in the tooltip', lv['ph-004'] === 'A2' && /^(C1|C2)$/.test(lv['ph-003']) && /^(A2|B1|B2)$/.test(lv['ph-001']) && /A2 \d+% · B1 \d+% · B2 \d+% · C1 \d+%/.test(await page.locator('.ly-card[data-id="ph-003"] .ly-level').getAttribute('title')), JSON.stringify(lv));
+    const c1 = await page.locator('.ly-card[data-id="ph-001"]').innerText();
+    check('Y: card shows title, artist, level, read status, lines / words', /Paper Boats on Monday/.test(c1) && /The Placeholders/.test(c1) && /未读/.test(c1) && /12 行 · \d+ 词/.test(c1), c1.replace(/\n/g, '|'));
+    check('Y: default sort = recently imported (file order within one import)', (await page.locator('.ly-card').first().getAttribute('data-id')) === 'ph-001');
+    await page.selectOption('#ly-sort', 'title');
+    check('Y: sort by title', (await cardTitles(page)).join('|') === 'Algorithm of the Heart|Morning Tea|Paper Boats on Monday|Untitled Hum|Zebra Crossing', (await cardTitles(page)).join('|'));
+    await page.selectOption('#ly-sort', 'artist');
+    const artists = await page.locator('.ly-card .ci-work').allInnerTexts();
+    check('Y: sort by artist', artists.join('|') === '（未知歌手）|Anna Example|Mock Orchestra|Nobody In Particular|The Placeholders', artists.join('|'));
+    await page.selectOption('#ly-sort', 'level');
+    const lvOrder = await page.locator('.ly-card .ly-level').allInnerTexts();
+    check('Y: sort by level (easy first)', lvOrder.join() === [...lvOrder].sort((a, b) => a.localeCompare(b)).join() && lvOrder[0] === 'A2' && /^C/.test(lvOrder.at(-1)), lvOrder.join());
+    await page.selectOption('#ly-sort', 'recent');
+    await page.fill('#ly-q', 'ZEBRA');
+    check('Y: search by title (case-insensitive)', (await cardTitles(page)).join() === 'Zebra Crossing' && /共 1 首（全部 5 首）/.test(await page.locator('#ly-count').innerText()));
+    await page.fill('#ly-q', 'mock orch');
+    check('Y: search by artist', (await cardTitles(page)).join() === 'Algorithm of the Heart');
+    await page.fill('#ly-q', 'zzzz');
+    check('Y: no match → empty state with clear button', (await page.locator('#ly-clear-filter').count()) === 1);
+    await page.click('#ly-clear-filter');
+    check('Y: clear search restores the list', (await page.locator('.ly-card').count()) === 5 && (await page.inputValue('#ly-q')) === '');
+    // merge: same id overwrites, identical content unchanged, new id added, invalid skipped
+    await page.setInputFiles('#ly-file', FIX2);
+    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    const rep2 = await page.locator('#ly-import-result').innerText();
+    check('Y: re-import merges: 新增 1, 更新 1, 内容未变 1, 跳过无效 1', /新增 1 首，更新 1 首，内容未变 1 首，跳过无效 1 首/.test(rep2), rep2.replace(/\n/g, ' | '));
+    const st2 = await stored(page);
+    check('Y: same id overwrote title + lyrics, kept its place and first import time; others untouched', st2.songs.length === 6 && st2.songs[1].id === 'ph-002' && st2.songs[1].title === 'Zebra Crossing (Remix)' && st2.songs[1].sections[0].label === 'Intro' && st2.songs[1].importedAt < st2.songs[1].updatedAt && st2.songs[0].title === 'Paper Boats on Monday' && st2.songs.at(-1).id === 'ph-005');
+    check('Y: recently imported first after the merge (updated + new songs on top)', ['ph-002', 'ph-005'].includes(await page.locator('.ly-card').first().getAttribute('data-id')));
+    // read a song
+    await page.click('.ly-card[data-id="ph-001"] .ly-link');
+    await page.waitForSelector('#song-body .w');
+    check('Y: song opens at #/lyrics/ph-001, nav 歌词 stays active', page.url().endsWith('#/lyrics/ph-001') && (await page.locator('.navlinks a.active').getAttribute('data-nav')) === 'lyrics');
+    const labels = await page.locator('#song-body .ly-label').allInnerTexts();
+    check('Y: section labels shown (Verse 1 / Chorus / Chorus); an empty label is only a gap', labels.map((s) => s.toLowerCase()).join('|') === 'verse 1|chorus|chorus' && (await page.locator('#song-body .ly-section').count()) === 4 && (await page.locator('#song-body .ly-section.no-label').count()) === 1 && (await page.locator('#song-body .ly-section.no-label .ly-label').count()) === 0);
+    const gap = await page.evaluate(() => { const s = [...document.querySelectorAll('#song-body .ly-section')]; return parseFloat(getComputedStyle(s[2]).marginBottom) > 8 && parseFloat(getComputedStyle(s[1]).marginBottom) > 8; });
+    check('Y: groups separated by a visible gap', gap);
+    const lines = await page.locator('#song-body .ly-line').allInnerTexts();
+    check('Y: line breaks preserved (one row per lyric line, 12 rows)', lines.length === 12 && lines[0] === 'I fold a little paper boat' && lines[2] === "It's gonna sail across the street");
+    const rowsDistinct = await page.evaluate(() => new Set([...document.querySelectorAll('#song-body .ly-line')].slice(0, 4).map((p) => Math.round(p.getBoundingClientRect().top))).size === 4);
+    check('Y: each line starts on its own row', rowsDistinct);
+    check('Y: level badge + estimate note in the header', /^(A2|B1|B2)$/.test(await page.locator('.article-head .ly-level').innerText()) && /自动估计/.test(await page.locator('#song-est').innerText()));
+    check('Y: opening the song → reading history (ly:ph-001 = reading)', (await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001']?.status)) === 'reading');
+    // tap-to-lookup + vocab
+    await lyW(page, 'gonna').click();
+    await page.waitForSelector('.card');
+    check('Y: tap "gonna" → card explains the informal form', /gonna/.test(await cardTitle(page)) && /going to/.test(await page.locator('.card').innerText()));
+    const vg = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna);
+    check('Y: auto-collect → vocab example = the lyric line, source = the song (ly:ph-001, line 2)', vg && vg.ctx[0].a === 'ly:ph-001' && vg.ctx[0].p === 2 && vg.ctx[0].s === "It's gonna sail across the street", JSON.stringify(vg?.ctx));
+    await page.keyboard.press('Escape');
+    await lyW(page, 'running').click();
+    await page.waitForSelector('.card');
+    check('Y: "running" → running ← run (same dictionary + forms as articles)', /^running ← run（/.test(await cardTitle(page)), await cardTitle(page));
+    await page.keyboard.press('Escape');
+    await lyW(page, 'nothin').click();
+    await page.waitForSelector('.card');
+    check("Y: sung spelling nothin' → nothing", /nothing/.test(await cardTitle(page)) && !(await page.locator('.card-missing').count()), await cardTitle(page));
+    await page.keyboard.press('Escape');
+    await lyW(page, 'Cause').click();
+    await page.waitForSelector('.card');
+    check("Y: 'Cause → because (informal note)", /because/.test(await page.locator('.card').innerText()));
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('ra:v1:settings') || '{}'); s.autoCollect = false; localStorage.setItem('ra:v1:settings', JSON.stringify(s)); });
+    await page.reload();
+    await page.waitForSelector('#song-body .w');
+    await lyW(page, 'boat').click();
+    await page.waitForSelector('.card');
+    check('Y: with auto-collect off a lookup does not add the word', !(await page.evaluate(() => 'boat' in JSON.parse(localStorage.getItem('ra:v1:vocab')))));
+    await page.click('.card .star');
+    const vb = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')).boat);
+    check('Y: ☆ adds it to the vocab book with the lyric line', vb && vb.ctx[0].s === 'I fold a little paper boat' && vb.ctx[0].a === 'ly:ph-001');
+    await page.keyboard.press('Escape');
+    check('Y: saved words are highlighted in the song', (await lyW(page, 'boat').getAttribute('class')).includes('known'));
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('ra:v1:settings') || '{}'); s.autoCollect = true; localStorage.setItem('ra:v1:settings', JSON.stringify(s)); });
+    // history: mark read
+    await page.click('#song-status');
+    const pr = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001']);
+    check('Y: 标记为已读 → status read + readAt (like articles)', pr.status === 'read' && pr.readAt > 0 && /已读/.test(await page.locator('#song-status').innerText()));
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
+    check('Y: list shows ✓ 已读 on the song', (await page.locator('.ly-card[data-id="ph-001"] .badge-read').count()) === 1 && (await page.locator('.ly-card .badge-read').count()) === 1);
+    // scroll position memory on a long song (placeholder lines generated in the test)
+    // vocab page: source + link back
+    await page.goto(url + '#/words');
+    await page.waitForSelector('.vocab-row[data-word="gonna"]');
+    await page.click('.vocab-row[data-word="gonna"] .vr-links .linkbtn:not(.card-btn)');
+    const ctxTxt = await page.locator('.vocab-row[data-word="gonna"] .ctx').first().innerText();
+    check('Y: vocab page names the song as the source', /歌词 · Paper Boats on Monday/.test(ctxTxt), ctxTxt);
+    await page.locator('.vocab-row[data-word="gonna"] .ctx').first().click();
+    await page.waitForSelector('#song-body .w.flash');
+    check('Y: context link opens the song at that line (highlighted)', /#\/lyrics\/ph-001\?p=2&s=/.test(page.url()) && (await page.locator('.ly-line[data-p="2"] .w.flash').count()) > 0);
+    await page.goto(url + '#/words');
+    await page.waitForSelector('.vocab-row[data-word="boat"]');
+    await page.click('.vocab-row[data-word="boat"] .card-btn');
+    await page.waitForSelector('.card');
+    check('Y: 词典卡片 from the vocab page works for a song word', !(await page.locator('.card-missing').count()) && /boat/.test(await cardTitle(page)));
+    await page.keyboard.press('Escape');
+    // review: 歌词 source filter + source link
+    await page.goto(url + '#/review?pool=lyrics');
+    await page.waitForSelector('.rv-card');
+    const poolOpts = await page.locator('#rv-pool option').allTextContents();
+    check('Y: review source filter has 歌词', poolOpts.includes('歌词') && (await page.locator('#rv-pool').inputValue()) === 'lyrics', poolOpts.join());
+    const rvWords = new Set();
+    for (let i = 0; i < 10 && (await page.locator('.rv-card').count()); i++) rvWords.add(await page.locator('.rv-card').getAttribute('data-word')), await page.keyboard.press('Space'), await page.keyboard.press('3');
+    check('Y: 歌词 filter → only words saved from songs', [...rvWords].length >= 2 && [...rvWords].every((w) => ['gonna', 'running', 'run', 'nothing', "'cause", 'boat', 'cause'].includes(w)), [...rvWords].join());
+    await page.evaluate(() => localStorage.removeItem('ra:v1:review'));
+    await page.reload();
+    await page.waitForSelector('.rv-card');
+    await page.keyboard.press('Space');
+    await page.waitForSelector('.rv-source');
+    check('Y: review card source = 歌词 · title — artist, linking to the song', /出自：歌词 · Paper Boats on Monday — The Placeholders/.test(await page.locator('.rv-source').innerText()) && /^#\/lyrics\/ph-001\?p=/.test(await page.locator('.rv-source').getAttribute('href')));
+    // export: lyrics are not in the file; song history + vocab are
+    await page.goto(url + '#/words');
+    await page.waitForSelector('#export-btn');
+    const [dlY] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+    await dlY.saveAs('/tmp/er-lyrics-export.json');
+    const rawY = readFileSync('/tmp/er-lyrics-export.json', 'utf8');
+    const exY = JSON.parse(rawY);
+    check('Y: export has no lyrics (no lyrics/songs key, no song text that was not saved as a vocab example)', exY.schema === 4 && !('lyrics' in exY) && !('songs' in exY) && !/Zebra Crossing|Black and white and black again|Algorithm of the Heart|tiny hat/.test(rawY));
+    check('Y: export keeps the song reading history + vocab entries (keys ly:…)', exY.history['ly:ph-001']?.status === 'read' && exY.vocab.gonna.ctx[0].a === 'ly:ph-001');
+    // settings: note + 歌词 progress line
+    await page.goto(url + '#/settings');
+    await page.waitForSelector('#settings-history .hs-row[data-k="lyrics"]');
+    check('Y: settings: lyrics are not exported (note) + 歌词 progress line (已读 1 / 6)', /歌词不在导出文件里/.test(await page.locator('#lyrics-note').innerText()) && /已读 1 \/ 6/.test(await page.locator('#settings-history .hs-row[data-k="lyrics"]').innerText()) && /其中歌词/.test(await page.locator('#usage').innerText()));
+    // the main backup importer refuses a lyrics file
+    await page.setInputFiles('#import-file', FIX);
+    await page.waitForSelector('.toast');
+    check('Y: the backup importer points a lyrics file to the 歌词 page', /歌词/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
+    // delete one with undo
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
+    const before = await page.locator('.ly-card').evaluateAll((els) => els.map((e) => e.dataset.id));
+    await page.click('.ly-card[data-id="ph-003"] .ly-del');
+    check('Y: 🗑 removes one song at once', (await page.locator('.ly-card').count()) === 5 && (await stored(page)).songs.every((s) => s.id !== 'ph-003'));
+    await page.locator('.toast', { hasText: '已删除' }).locator('.toast-act').click();
+    check('Y: 撤销 restores it in the same place', (await page.locator('.ly-card').evaluateAll((els) => els.map((e) => e.dataset.id))).join() === before.join() && (await stored(page)).songs.length === 6);
+    // a deleted song: links degrade gracefully, history + vocab stay
+    await page.click('.ly-card[data-id="ph-001"] .ly-del');
+    await page.goto(url + '#/lyrics/ph-001?p=2&s=x');
+    await page.waitForSelector('#song-missing');
+    check('Y: link to a deleted song → friendly message + link to the list', /找不到这首歌/.test(await page.locator('#song-missing').innerText()) && (await page.locator('#song-missing a[href="#/lyrics"]').count()) === 1);
+    await page.goto(url + '#/words');
+    await page.waitForSelector('.vocab-row[data-word="gonna"]');
+    await page.click('.vocab-row[data-word="gonna"] .vr-links .linkbtn:not(.card-btn)');
+    check('Y: vocab entry of a deleted song stays, source says it was deleted', /歌词（已从本机删除）/.test(await page.locator('.vocab-row[data-word="gonna"] .ctx').first().innerText()));
+    await page.goto(url + '#/review');
+    await page.waitForSelector('.rv-card');
+    check('Y: review still works without the song', (await page.locator('.rv-card').count()) === 1);
+    await page.goto(url + '#/lyrics');
+    await page.setInputFiles('#ly-file', FIX);
+    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    await page.waitForSelector('.ly-card[data-id="ph-001"] .badge-read');
+    check('Y: re-importing the song brings it back with its reading history (已读)', (await page.locator('.ly-card[data-id="ph-001"] .badge-read').count()) === 1);
+    // clear all (confirm)
+    await page.click('#ly-clear-all');
+    await page.waitForSelector('#ly-clear-dialog');
+    check('Y: 清空全部 asks first (count + what stays)', /全部 6 首/.test(await page.locator('#ly-clear-dialog').innerText()) && /阅读记录和生词本/.test(await page.locator('#ly-clear-dialog').innerText()));
+    await page.click('#ly-clear-cancel');
+    check('Y: cancel keeps everything', (await page.locator('.ly-card').count()) === 6 && (await page.locator('#ly-clear-dialog').count()) === 0);
+    const beforeClear = (await stored(page)).songs.map((s) => s.id).join();
+    await page.click('#ly-clear-all');
+    await page.click('#ly-clear-confirm');
+    await page.waitForSelector('#ly-empty');
+    check('Y: confirm → empty state, ra:v1:lyrics removed', (await stored(page)) === null && (await page.locator('.ly-card').count()) === 0);
+    await page.locator('.toast', { hasText: '已清空' }).locator('.toast-act').click();
+    await page.waitForSelector('.ly-card');
+    check('Y: 撤销 after 清空 restores all songs in order', (await page.locator('.ly-card').count()) === 6 && (await stored(page)).songs.map((s) => s.id).join() === beforeClear);
+    check('Y: no console errors (lyrics)', page.errors.length === 0, page.errors.join('; '));
+    await page.context().close();
+
+    // a song as long as a real one: generated placeholder words, position memory + auto-mark at the end
+    page = await newPage({ viewport: { width: 800, height: 600 } });
+    const words = 'little river morning window yellow garden quiet paper market summer candle orange silver letter'.split(' ');
+    const longSong = { id: 'ph-long', title: 'Long Placeholder', artist: 'Generator', sections: Array.from({ length: 12 }, (_, i) => ({ label: i % 2 ? 'Chorus' : `Verse ${i / 2 + 1}`, lines: Array.from({ length: 6 }, (_, j) => `The ${words[(i + j) % words.length]} and the ${words[(i * 3 + j) % words.length]} line ${j}`) })) };
+    writeFileSync('/tmp/er-ly-long.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: [longSong] }));
+    await page.goto(url + '#/lyrics');
+    await page.setInputFiles('#ly-file', '/tmp/er-ly-long.json');
+    await page.waitForSelector('.ly-card');
+    await page.click('.ly-card .ly-link');
+    await page.waitForSelector('#song-body .w');
+    await page.waitForTimeout(300); // the reader's own initial scroll (rAF) comes first
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.4));
+    await page.waitForTimeout(2300);
+    await page.evaluate(() => window.scrollBy(0, 10));
+    await page.waitForTimeout(2300);
+    const mid = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-long']);
+    await page.goto(url + '#/lyrics');
+    await page.click('.ly-card .ly-link');
+    await page.waitForSelector('#song-body .w');
+    await page.waitForTimeout(300);
+    check('Y: reading position saved and restored (like articles)', mid.status === 'reading' && mid.scroll > 0.2 && mid.scroll < 0.95 && (await page.evaluate(() => window.scrollY)) > 200, JSON.stringify(mid));
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(2300);
+    await page.evaluate(() => window.scrollBy(0, 5));
+    await page.waitForTimeout(2300);
+    check('Y: reaching the end auto-marks the song read', (await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-long'].status)) === 'read');
+    // size: 40 generated songs ≈ the real sample's size fit easily
+    const many = Array.from({ length: 40 }, (_, k) => ({ id: `gen-${k}`, title: `Generated ${k}`, artist: 'Generator', sections: longSong.sections.slice(0, 6) }));
+    writeFileSync('/tmp/er-ly-many.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: many }));
+    await page.goto(url + '#/lyrics');
+    await page.setInputFiles('#ly-file', '/tmp/er-ly-many.json');
+    await page.waitForFunction(() => /新增 40 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    check(`Y: 40 songs (${Math.round(statSync('/tmp/er-ly-many.json').size / 1024)} KB file) import and list`, (await page.locator('.ly-card').count()) === 41);
+    // quota: storage full → nothing imported, clear message
+    await page.evaluate(() => { localStorage.removeItem('ra:v1:lyrics'); let chunk = 'x'.repeat(1 << 20), i = 0; while (chunk.length >= 64) { try { localStorage.setItem('junk:' + i++, chunk); } catch { chunk = chunk.slice(0, chunk.length >> 1); } } });
+    await page.reload();
+    await page.waitForSelector('#ly-empty');
+    await page.setInputFiles('#ly-file', FIX);
+    await page.waitForSelector('#ly-import-result.error');
+    check('Y: quota exceeded → clear message, nothing half-imported', /存储空间不足/.test(await page.locator('#ly-import-result').innerText()) && (await stored(page)) === null && (await page.locator('#ly-empty').count()) === 1);
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('junk:')).forEach((k) => localStorage.removeItem(k)));
+    await page.context().close();
+
+    // mobile: the 6-item nav still fits, lists and the reader do not scroll sideways
+    for (const [w, hgt] of [[375, 667], [360, 640]]) {
+      const pm = await newPage({ viewport: { width: w, height: hgt }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      await pm.goto(url + '#/lyrics');
+      await pm.waitForSelector('#ly-empty');
+      const navFit = await pm.evaluate(() => { const r = document.querySelector('.topnav').getBoundingClientRect(); const links = [...document.querySelectorAll('.navlinks a, #nav-theme')]; return document.documentElement.scrollWidth <= innerWidth && links.every((a) => a.getBoundingClientRect().right <= r.right + 0.5 && a.getBoundingClientRect().height >= 44) && links.length === 7; });
+      check(`Y: ${w}px: nav (6 links + theme) fits, ≥ 44px, empty state no horizontal scroll`, navFit);
+      await pm.setInputFiles('#ly-file', FIX);
+      await pm.waitForSelector('.ly-card');
+      check(`Y: ${w}px: list no horizontal scroll, delete button ≥ 44px`, await pm.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.ly-del').getBoundingClientRect().height >= 44));
+      await pm.tap('.ly-card[data-id="ph-003"] .ly-link');
+      await pm.waitForSelector('#song-body .w');
+      await pm.locator('#song-body .w', { hasText: /^equation$/ }).first().tap();
+      await pm.waitForSelector('.card.sheet');
+      check(`Y: ${w}px: song reader no horizontal scroll, tap → bottom sheet`, await pm.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await pm.context().close();
+    }
+  }
+
   // ------------------------------------------------------------ offline (service worker)
   // ------------------------------------------------------------ module G: classics (名著赏析)
   section('G: classics (名著赏析)');
@@ -1291,7 +1560,7 @@ try {
     await page.goto(url);
     await page.waitForSelector('.card-item');
     const navTexts = (await page.locator('.navlinks a').allTextContents()).map((s) => s.trim());
-    check('G1: top nav is 文章 / 名著 / 生词本 / 自测 / 设置 (自测 added in 0.8.0)', navTexts.join('|') === '文章|名著|生词本|自测|设置', navTexts.join('|'));
+    check('G1: top nav is 文章 / 名著 / 歌词 / 生词本 / 自测 / 设置 (自测 added in 0.8.0, 歌词 in 0.9.0)', navTexts.join('|') === '文章|名著|歌词|生词本|自测|设置', navTexts.join('|'));
     check('G1: 名著 is not a difficulty tab (still 3 tabs)', (await page.locator('.tab').count()) === 3 && !/名著/.test(await page.locator('.tabs').innerText()));
     const navBox = await page.locator('.navlinks a[data-nav="classics"]').boundingBox();
     check('G1: 名著 nav link is a ≥44px touch target', navBox.height >= 44);
@@ -1550,6 +1819,17 @@ try {
     await dlO.saveAs('/tmp/er-offline.json');
     const exO = JSON.parse(readFileSync('/tmp/er-offline.json', 'utf8'));
     check(`${label}: offline export includes the reading history + review + levelTest (schema 4)`, exO.schema === 4 && exO.levelTest?.length === 1 && Object.keys(exO.review).length >= 1 && exO.history['cl-030']?.status === 'read' && (await page.locator('#settings-history .hs-row').count()) === 4);
+    // 歌词 offline: import a placeholder file, open the song, look a word up (lyrics dictionary from the cache)
+    await page.goto(base + '#/lyrics');
+    await page.waitForSelector('#ly-empty');
+    await page.setInputFiles('#ly-file', resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json'));
+    await page.waitForSelector('.ly-card');
+    await page.waitForFunction(() => !document.querySelector('.ly-level.pending'), null, { timeout: 15000 });
+    await page.click('.ly-card[data-id="ph-003"] .ly-link');
+    await page.waitForSelector('#song-body .w');
+    await page.locator('#song-body .w', { hasText: /^intricate$/ }).first().click();
+    await page.waitForSelector('.card');
+    check(`${label}: offline lyrics: import, level estimate, song reader + lookup (lyrics dictionary cached)`, /intricate/.test(await cardTitle(page)) && !(await page.locator('.card-missing').count()) && (await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')).intricate?.ctx[0].a)) === 'ly:ph-003');
     await page.context().setOffline(false);
     await page.context().close();
   }
