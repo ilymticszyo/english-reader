@@ -111,16 +111,19 @@ export interface VocabLike {
   addedAt: number;
   snap: { cefr?: string };
   ctx: { a: string }[];
+  /** fixed built-in headword (内置常用词). Fresh built-in cards are offered only when the filter asks for them. */
+  builtin?: boolean;
 }
 export interface ReviewFilter {
-  /** '' all | 'B1' | 'B2' | 'C1' (articles of that level) | 'classics' (名著) | 'lyrics' (歌词, ids ly:…) — a word matches if any saved sentence comes from there */
+  /** '' all | 'B1' | 'B2' | 'C1' (articles of that level) | 'classics' (名著) | 'lyrics' (歌词, ids ly:…) | 'builtin' (内置常用词)
+   *  — a word matches a text pool if any saved sentence comes from there. 'builtin' matches fixed high-frequency words. */
   pool?: string;
   /** '' all | 'A1'…'C2' | '-' (no CEFR level) — the word's own level from the dictionary */
   cefr?: string;
   /** '' all | an article / classic id — the word was saved from that text */
   article?: string;
 }
-export const POOLS = ['B1', 'B2', 'C1', 'classics', 'lyrics'] as const;
+export const POOLS = ['B1', 'B2', 'C1', 'classics', 'lyrics', 'builtin'] as const;
 export function poolOf(articleId: string): string {
   if (articleId.startsWith('cl-')) return 'classics';
   if (articleId.startsWith('ly:')) return 'lyrics';
@@ -129,6 +132,7 @@ export function poolOf(articleId: string): string {
 }
 export function matchesFilter(it: VocabLike, f: ReviewFilter): boolean {
   if (f.cefr && (f.cefr === '-' ? !!it.snap?.cefr : it.snap?.cefr !== f.cefr)) return false;
+  if (f.pool === 'builtin') return !!it.builtin;
   if (f.pool && !it.ctx.some((c) => poolOf(c.a) === f.pool)) return false;
   if (f.article && !it.ctx.some((c) => c.a === f.article)) return false;
   return true;

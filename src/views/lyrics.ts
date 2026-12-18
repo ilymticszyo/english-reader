@@ -1,4 +1,5 @@
-// #/lyrics — 歌词: songs the user imported from their own JSON file (stored only on this device, never exported).
+// #/lyrics — 歌词: songs the user imported. Stored on this device and included in the schema-5 backup.
+// This page still imports a standalone english-reader-lyrics file.
 import { clear, h, toast } from '../dom.ts';
 import { ensureLyricsDict, lyricTokenLevels } from '../data.ts';
 import { LyricsFormatError, LYRICS_TYPE, LYRICS_VERSION, estimateLevel, filterSongs, flatLines, lineCountOf, parseLyricsFile, songHref, songKey, wordCountOf } from '../shared/lyrics.ts';
@@ -80,7 +81,7 @@ export function mountLyrics(root: HTMLElement): () => void {
   const body = h('div');
   root.append(
     h('div', { class: 'ly-head' }, h('h1', null, '歌词'), h('span', { id: 'ly-import-top' })),
-    h('p', { class: 'muted ly-intro' }, '读你自己导入的英文歌词：点词查释义、加入生词本，阅读记录和文章一样保存。歌词只保存在这台设备的浏览器里，不会上传，也不包含在生词本 / 阅读记录的导出文件中。'),
+    h('p', { class: 'muted ly-intro' }, '读你自己导入的英文歌词：点词查释义、加入生词本，阅读记录和文章一样保存。歌词只存在这台设备的浏览器里，不会上传。生词本和设置里的「导出 JSON」会把歌词和阅读记录、生词写在同一个文件里。本页仍可导入原来的歌词 JSON。'),
     fileInput, resultBox, body);
   const topSlot = root.querySelector('#ly-import-top')!;
 
@@ -115,7 +116,7 @@ export function mountLyrics(root: HTMLElement): () => void {
     const close = () => dlg.remove();
     dlg.append(h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '清空全部歌词', id: 'ly-clear-dialog' },
       h('h2', null, '清空全部歌词？'),
-      h('p', null, `将从这台设备删除全部 ${n} 首歌词。阅读记录和生词本里来自歌词的生词会保留；以后重新导入同一个文件即可恢复。`),
+      h('p', null, `将从这台设备删除全部 ${n} 首歌词。阅读记录和生词本里来自歌词的生词会保留。之后可以重新导入原来的歌词文件，或导入包含这些歌的备份 JSON。`),
       h('div', { class: 'modal-actions' },
         h('button', { class: 'btn danger', type: 'button', id: 'ly-clear-confirm', onclick: () => {
           const old = clearSongs();
@@ -164,7 +165,8 @@ export function mountLyrics(root: HTMLElement): () => void {
           h('li', null, `最外层写 "type": "${LYRICS_TYPE}" 和 "version": ${LYRICS_VERSION}；songs 是歌曲数组。`),
           h('li', null, '每首歌要有 title（歌名）和 sections（段落）；artist（歌手）、id 可选。没有 id 时按歌名 + 歌手生成。'),
           h('li', null, 'sections 里每段是 { "label": "Verse 1", "lines": [...] }：label 是段落名（Verse / Chorus…），留空就只用空行分隔；lines 每项一行。'),
-          h('li', null, '再次导入时，id 相同的歌会被新内容覆盖，其余的保留。')),
+          h('li', null, '再次导入时，id 相同的歌会被新内容覆盖，其余的保留。'),
+          h('li', null, '生词本或设置里导出的备份 JSON 也包含歌词；在那两页导入即可和阅读记录、生词一起恢复。')),
         h('pre', { class: 'ly-sample', lang: 'en' }, SAMPLE),
         importBtn()));
       summary.textContent = '';

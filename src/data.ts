@@ -1,3 +1,4 @@
+import type { BuiltinVocabFile, BuiltinWord } from './shared/builtin.ts';
 import type { LevelTestData } from './shared/leveltest.ts';
 import type { LyricsDict, TokenLevel } from './shared/lyrics.ts';
 import { lyricCandidates } from './shared/lyrics.ts';
@@ -16,6 +17,10 @@ async function getJson<T>(path: string): Promise<T> {
 
 let indexP: Promise<ArticleIndex> | null = null;
 export const loadIndex = () => (indexP ??= getJson<ArticleIndex>('data/index.json'));
+
+let builtinP: Promise<BuiltinWord[]> | null = null;
+/** Fixed high-frequency words for the notebook (内置常用词). Precached with the rest of the data. */
+export const loadBuiltinVocab = () => (builtinP ??= getJson<BuiltinVocabFile>('data/builtin-vocab.json').then((f) => f.words ?? []).catch((e) => { builtinP = null; throw e; }));
 
 let levelTestP: Promise<LevelTestData> | null = null;
 /** 难度自测 word banks + pseudo-words + reading passages (precached, works offline) */

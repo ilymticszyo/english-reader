@@ -4,12 +4,13 @@
 //   npm run test:unit
 import { deepStrictEqual as eq, ok, throws } from 'node:assert/strict';
 import { BACKUP_SCHEMA, PROGRESS_SCHEMA, applyPatch, makeBackup, mergeEntry, mergeProgress, mergeVocab, migrateEntry, migrateProgress, parseBackupText, readCounts } from '../src/shared/history.ts';
+import { mergeBuiltinProgress, normalizeBuiltinProgress } from '../src/shared/builtin.ts';
 import type { ProgressMap, VocabItem } from '../src/shared/history.ts';
 import { EASE_MAX, EASE_MIN, EASE_START, MAX_INTERVAL, NEW_PER_DAY, addDays, dayKey, daysBetween, dueToday, fmtInterval, isDue, matchesFilter, mergeRecord, mergeReview, nextInterval, normalizeRecord, normalizeReview, poolOf, pruneReview, schedule } from '../src/shared/review.ts';
 import type { Grade, ReviewMap, ReviewRecord } from '../src/shared/review.ts';
 import { BANDS, BAND_PASS, DOWN_RATE, MAX_RESULTS, MIN_READ, PSEUDO_N, READ_PASS, RETAKE_DAYS, RETAKE_READ, UP_RATE, UP_READ, VOCAB_PER_BAND, correct, estimateOf, levelStats, makePlan, mergeResults, normalizeResult, normalizeResults, readingLevel, rng, scoreTest, suggest, vocabLevel, vocabSize } from '../src/shared/leveltest.ts';
 import type { Answers, LevelTestData, TestPlan } from '../src/shared/leveltest.ts';
-import { COVERAGE_NEED, LIMITS, LyricsFormatError, estimateLevel, filterSongs, flatLines, hashId, isSongKey, lineCountOf, lyricCandidates, mergeSongs, normalizeStore, parseLyricsFile, songHref, songIdOf, songKey, validateSong, wordCountOf } from '../src/shared/lyrics.ts';
+import { COVERAGE_NEED, LIMITS, LyricsFormatError, estimateLevel, filterSongs, flatLines, hashId, isSongKey, lineCountOf, lyricCandidates, mergeBackupSongs, mergeSongs, normalizeStore, parseLyricsFile, songHref, songIdOf, songKey, validateSong, wordCountOf } from '../src/shared/lyrics.ts';
 import type { Song, SongInput } from '../src/shared/lyrics.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -22,7 +23,7 @@ const t = (name: string, fn: () => void) => {
 const W = (o: Partial<VocabItem> = {}): VocabItem => ({ addedAt: 1, lastAt: 1, count: 1, mastered: false, snap: { zh: 'x' }, ctx: [], ...o });
 
 // ---- schema versions
-t('schema versions: progress 2, backup 4', () => { eq(PROGRESS_SCHEMA, 2); eq(BACKUP_SCHEMA, 4); });
+t('schema versions: progress 2, backup 5', () => { eq(PROGRESS_SCHEMA, 2); eq(BACKUP_SCHEMA, 5); });
 
 // ---- migration (progress schema 1 → 2)
 const v1: Record<string, unknown> = {
@@ -106,11 +107,11 @@ const vocab = { go: W() };
 const hist: ProgressMap = { 'b1-001': { status: 'read', scroll: 1, updatedAt: 10, readAt: 10 } };
 t('export: one file with schema version, history and vocab', () => {
   const b = makeBackup(hist, vocab, { theme: 'dark' }, new Date(0));
-  eq(b, { schema: 4, app: 'english-reader', exportedAt: '1970-01-01T00:00:00.000Z', history: hist, vocab, review: {}, levelTest: [], settings: { theme: 'dark' } });
+  eq(b, { schema: 5, app: 'english-reader', exportedAt: '1970-01-01T00:00:00.000Z', history: hist, vocab, review: {}, levelTest: [], lyrics: { v: 1, songs: [] }, builtin: {}, settings: { theme: 'dark' } });
 });
 t('export → import round-trip is lossless', () => {
   const p = parseBackupText(JSON.stringify(makeBackup(hist, vocab, {})));
-  eq(p.history, hist); eq(p.vocab, vocab); eq(p.fileSchema, 4); ok(p.hasHistory); ok(p.hasReview); eq(p.review, {}); ok(p.hasLevelTest); eq(p.levelTest, []);
+  eq(p.history, hist); eq(p.vocab, vocab); eq(p.fileSchema, 5); ok(p.hasHistory); ok(p.hasReview); eq(p.review, {}); ok(p.hasLevelTest); eq(p.levelTest, []); ok(p.hasLyrics); eq(p.lyrics.songs, []); ok(p.hasBuiltin); eq(p.builtin, {});
 });
 t('import: schema-1 file with progress → history (migrated)', () => {
   const p = parseBackupText(JSON.stringify({ schema: 1, app: 'english-reader', exportedAt: 'x', settings: {}, progress: { 'b2-001': { status: 'read', scroll: 1, updatedAt: 7 } }, vocab }));
@@ -127,7 +128,7 @@ t('import: bare { vocab } and bare vocab map (no app / schema field)', () => {
 });
 t('import: vocab items with missing fields are repaired', () => eq(parseBackupText(JSON.stringify({ vocab: { a: { addedAt: 3, ctx: [] } } })).vocab.a, { addedAt: 3, lastAt: 3, count: 1, mastered: false, snap: {}, ctx: [] }));
 t('import: rejects future schema, foreign files, bad JSON, missing vocab', () => {
-  throws(() => parseBackupText(JSON.stringify({ schema: 5, app: 'english-reader', vocab })), /schema 版本（5）/);
+  throws(() => parseBackupText(JSON.stringify({ schema: 6, app: 'english-reader', vocab })), /schema 版本（6）/);
   throws(() => parseBackupText(JSON.stringify({ app: 'other', vocab })), /不是本应用/);
   throws(() => parseBackupText('{"hello": 1}'), /不是本应用/);
   throws(() => parseBackupText('nope'), /JSON/);
@@ -315,13 +316,13 @@ t('pruneReview: drops records of words not in the vocab book', () => eq(Object.k
 
 // ---- backup schema 3
 const rev: ReviewMap = { go: R({ due: '2026-11-25', interval: 4, reps: 2, updatedAt: 99 }) };
-t('export (schema 4): review included, orphan records left out', () => {
-  const b = makeBackup(hist, vocab, {}, new Date(0), { ...rev, gone: R() });
-  eq(b.schema, 4); eq(b.review, rev);
+t('export (schema 5): review included, orphan records left out, built-in words kept', () => {
+  const b = makeBackup(hist, vocab, {}, new Date(0), { ...rev, gone: R(), apple: R({ due: '2026-12-01' }) }, [], { v: 1, songs: [] }, {}, ['apple']);
+  eq(b.schema, 5); eq(b.review.go, rev.go); ok(b.review.apple); ok(!b.review.gone);
 });
 t('export → import round-trip keeps the review data', () => {
   const p = parseBackupText(JSON.stringify(makeBackup(hist, vocab, {}, new Date(), rev)));
-  eq(p.review, rev); ok(p.hasReview); eq(p.fileSchema, 4);
+  eq(p.review, rev); ok(p.hasReview); eq(p.fileSchema, 5);
 });
 t('import schema 2 (no review): history + vocab merge, review untouched', () => {
   const p = parseBackupText(JSON.stringify({ schema: 2, app: 'english-reader', exportedAt: 'x', history: hist, vocab: { cat: W() }, settings: {} }));
@@ -542,11 +543,11 @@ t('mergeResults: union by takenAt (commutative on the set), counts added, local 
   eq(mergeResults(b, a).list.map((x) => x.takenAt), [1, 2, 3]);
   eq(mergeResults(m.list, m.list).added, 0);
 });
-t('export schema 4 includes levelTest; round trip is lossless', () => {
+t('export schema 5 includes levelTest; round trip is lossless', () => {
   const b = makeBackup(hist, vocab, {}, new Date(0), {}, [full]);
-  eq(b.schema, 4); eq(b.levelTest, [full]);
+  eq(b.schema, 5); eq(b.levelTest, [full]);
   const p = parseBackupText(JSON.stringify(b));
-  eq(p.levelTest, [full]); ok(p.hasLevelTest); eq(p.fileSchema, 4);
+  eq(p.levelTest, [full]); ok(p.hasLevelTest); eq(p.fileSchema, 5);
 });
 t('import schema 3 / 2 / 1 / bare vocab: no level-test data, local results untouched by the merge', () => {
   for (const f of [{ schema: 3, app: 'english-reader', vocab, history: {}, review: {} }, { schema: 2, app: 'english-reader', vocab, history: {} }, { schema: 1, app: 'english-reader', vocab }, { vocab }, vocab]) {
@@ -562,6 +563,10 @@ t('import schema 4: junk results dropped, good ones kept, merged by takenAt', ()
   eq(mergeResults([{ ...full, takenAt: 5 }], p.levelTest).added, 1);
 });
 t('import schema 4 with a non-array levelTest → treated as absent', () => ok(!parseBackupText(JSON.stringify({ schema: 4, app: 'english-reader', vocab, levelTest: {} })).hasLevelTest));
+t('import schema 4 ignores lyrics and builtin fields (not part of that format)', () => {
+  const p = parseBackupText(JSON.stringify({ schema: 4, app: 'english-reader', vocab, history: {}, review: {}, levelTest: [], lyrics: { v: 1, songs: [{ id: 'x', title: 'T', artist: '', sections: [{ label: '', lines: ['Hello there'] }], importedAt: 1, updatedAt: 1 }] }, builtin: { apple: { mastered: true, updatedAt: 3 } } }));
+  ok(!p.hasLyrics); eq(p.lyrics.songs, []); ok(!p.hasBuiltin); eq(p.builtin, {}); ok(p.hasLevelTest);
+});
 
 // ---- the built data file (public/data/leveltest.json), when present
 const built = resolve(import.meta.dirname, '../public/data/leveltest.json');
@@ -735,5 +740,116 @@ if (existsSync(lyBuilt)) {
 }
 }
 
-console.log(`unit (reading history / backup / review / level test / lyrics): ${n - fails}/${n} passed`);
+// ---- combined backup (schema 5): articles + vocab + lyrics + built-in progress
+{
+const song = (id: string, title: string, line: string, updatedAt: number, importedAt = 1): Song => ({
+  id, title, artist: 'Unit', sections: [{ label: 'Verse', lines: [line] }], importedAt, updatedAt,
+});
+const tiny = song('ph-unit', 'Paper Kite', 'Blue kites over the quiet hill', 20, 5);
+t('backup schema 5: articles, words, lyrics and built-in progress round-trip together', () => {
+  const builtin = { apple: { mastered: true, updatedAt: 40 }, water: { mastered: false, updatedAt: 8 } };
+  const review = { ...rev, apple: R({ due: '2026-12-02', reps: 2, updatedAt: 40 }) };
+  const b = makeBackup(hist, vocab, { theme: 'light' }, new Date(0), { ...review, ghost: R() }, [], { v: 1, songs: [tiny] }, builtin, ['apple', 'water']);
+  eq(b.schema, 5);
+  eq(b.history, hist);
+  eq(b.vocab, vocab);
+  eq(b.lyrics.songs, [tiny]);
+  eq(b.builtin, builtin);
+  ok(b.review.apple && !b.review.ghost); // ghost is not a saved word and not a built-in lemma passed in
+  const p = parseBackupText(JSON.stringify(b));
+  eq(p.fileSchema, 5);
+  eq(p.history, hist);
+  eq(p.vocab, vocab);
+  eq(p.lyrics.songs, [tiny]);
+  eq(p.builtin.apple, builtin.apple);
+  eq(p.review.apple.reps, 2);
+  ok(p.hasLyrics && p.hasBuiltin);
+});
+t('old backups (schema 1–4 and a bare vocab map) still parse and do not claim lyrics or built-in progress', () => {
+  const files = [
+    { schema: 1, app: 'english-reader', exportedAt: 'x', vocab, progress: { 'b1-001': { status: 'read', scroll: 1, updatedAt: 3 } } },
+    { schema: 2, app: 'english-reader', vocab, history: hist },
+    { schema: 3, app: 'english-reader', vocab, history: {}, review: rev },
+    { schema: 4, app: 'english-reader', vocab, history: {}, review: {}, levelTest: [] },
+    { vocab },
+  ];
+  for (const f of files) {
+    const p = parseBackupText(JSON.stringify(f));
+    ok(!p.hasLyrics && !p.hasBuiltin, `schema ${p.fileSchema}`);
+    eq(p.lyrics.songs, []);
+    eq(p.builtin, {});
+    ok('go' in p.vocab);
+  }
+});
+t('built-in progress: newer updatedAt wins, missing keys stay, unknown words are not restored when the list is known', () => {
+  const local = { apple: { mastered: false, updatedAt: 10 }, book: { mastered: true, updatedAt: 2 } };
+  const incoming = normalizeBuiltinProgress({ apple: { mastered: true, updatedAt: 9 }, book: { mastered: false, updatedAt: 4 }, nope: { mastered: true, updatedAt: 99 }, bad: 'x' });
+  eq(Object.keys(incoming).sort(), ['apple', 'book', 'nope']);
+  const known = mergeBuiltinProgress(local, incoming, new Set(['apple', 'book']));
+  eq(known.map.apple.mastered, false); // file is older
+  eq(known.map.book.mastered, false); // file is newer
+  ok(!known.map.nope);
+  eq([known.added, known.updated], [0, 1]);
+  eq(mergeBuiltinProgress(local, incoming, null).map.nope.mastered, true); // list not loaded: keep the key
+  eq(mergeBuiltinProgress(known.map, known.map, new Set(['apple', 'book'])).updated, 0);
+});
+t('lyrics backup merge keeps songs the file does not mention and does not overwrite a newer local copy', () => {
+  const local = [tiny, song('keep', 'Stay', 'This line stays on the device', 3)];
+  const older = song('ph-unit', 'Paper Kite', 'A different older line here', 10, 5);
+  const newer = song('ph-unit', 'Paper Kite', 'A newer line about the kite', 30, 5);
+  const m1 = mergeBackupSongs(local, [older, song('add', 'Added', 'One more original line', 7)]);
+  eq([m1.added, m1.updated, m1.unchanged], [1, 0, 1]);
+  eq(m1.songs.map((s) => s.id), ['ph-unit', 'keep', 'add']);
+  eq(m1.songs[0].sections[0].lines[0], tiny.sections[0].lines[0]); // local is newer
+  const m2 = mergeBackupSongs(local, [newer]);
+  eq(m2.updated, 1);
+  eq(m2.songs[0].sections[0].lines[0], 'A newer line about the kite');
+  eq(m2.songs[0].importedAt, 5);
+  eq(m2.songs[1].id, 'keep');
+});
+t('matchesFilter: 内置常用词 is its own pool and does not require a saved sentence', () => {
+  eq(matchesFilter({ mastered: false, addedAt: 1, snap: { cefr: 'A1' }, ctx: [], builtin: true }, { pool: 'builtin' }), true);
+  eq(matchesFilter({ mastered: false, addedAt: 1, snap: {}, ctx: [{ a: 'b1-001' }], builtin: false }, { pool: 'builtin' }), false);
+  eq(matchesFilter({ mastered: false, addedAt: 1, snap: { cefr: 'A1' }, ctx: [], builtin: true }, { pool: 'B1' }), false);
+});
+}
+
+// ---- built-in word list (ECDICT frq), when the dictionary csv is already on disk
+{
+const csv = process.env.ECDICT_CSV || resolve(import.meta.dirname, '../data-src/ecdict.csv');
+if (existsSync(csv)) {
+  const { loadDb, loadCefr, loadOverrides } = await import('../scripts/lib/ecdict.ts');
+  const { BUILTIN_LIMIT, selectBuiltinWords } = await import('../scripts/lib/builtin-vocab.ts');
+  const words = selectBuiltinWords(loadDb(csv), loadCefr(), BUILTIN_LIMIT, loadOverrides());
+  const set = new Set(words.map((w) => w.w));
+  t('builtin list: 1500 unique lemmas, most frequent first, with a Chinese gloss', () => {
+    eq(words.length, 1500);
+    eq(set.size, 1500);
+    eq(words[0].w, 'the');
+    ok(words[0].zh.includes('那'));
+    for (let i = 1; i < words.length; i++) ok(words[i].frq > words[i - 1].frq || (words[i].frq === words[i - 1].frq && words[i].w >= words[i - 1].w));
+    ok(words.every((w) => /^[a-z]+$/.test(w.w) && w.zh.length > 0));
+  });
+  t('builtin list: daily lemmas stay, inflections / proper nouns / junk do not', () => {
+    for (const w of ['be', 'people', 'go', 'time', 'child', 'ok', 'tv', 'left', 'better', 'number']) ok(set.has(w), w);
+    for (const w of ['was', 'were', 'went', 'children', 'said', 'john', 'china', 'pm', 'ms', 'am']) ok(!set.has(w), w);
+    const can = words.find((w) => w.w === 'can')!;
+    ok(can.zh.startsWith('aux.'), can.zh);
+  });
+}
+const built = resolve(import.meta.dirname, '../public/data/builtin-vocab.json');
+if (existsSync(built)) {
+  const file = JSON.parse(readFileSync(built, 'utf8'));
+  t('built builtin-vocab.json matches the selector (count, source, the)', () => {
+    eq(file.schema, 1);
+    eq(file.count, file.words.length);
+    eq(file.count, 1500);
+    ok(/ECDICT frq/.test(file.source));
+    eq(file.words[0].w, 'the');
+    ok(file.words[0].zh);
+  });
+}
+}
+
+console.log(`unit (reading history / backup / review / level test / lyrics / builtin): ${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);

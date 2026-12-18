@@ -7,11 +7,11 @@ import { isSongKey, songHref, songIdOf } from '../shared/lyrics.ts';
 import { getSong, getSongs } from '../lyrics-store.ts';
 import { GRADES, POOLS, fmtInterval, matchesFilter, nextInterval, poolOf } from '../shared/review.ts';
 import type { Grade, ReviewFilter } from '../shared/review.ts';
-import { getDue, getReview, getVocab, gradeWord, onChange, setMastered } from '../store.ts';
+import { getDue, getReview, getReviewVocab, gradeWord, onChange, setMastered } from '../store.ts';
 import type { VocabCtx } from '../store.ts';
 import { speak, ttsSupported } from '../tts.ts';
 
-const POOL_LABEL: Record<string, string> = { B1: 'B1 文章', B2: 'B2 文章', C1: 'C1 文章', classics: '名著', lyrics: '歌词' };
+const POOL_LABEL: Record<string, string> = { B1: 'B1 文章', B2: 'B2 文章', C1: 'C1 文章', classics: '名著', lyrics: '歌词', builtin: '内置常用词' };
 const CEFRS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
 /** the sentence with every occurrence of the saved form (or the lemma) marked */
@@ -72,7 +72,7 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
 
   const fillArticles = () => {
     const ids = new Set<string>();
-    for (const it of Object.values(getVocab())) if (!it.mastered) for (const c of it.ctx) if (!f.pool || poolOf(c.a) === f.pool) ids.add(c.a);
+    for (const it of Object.values(getReviewVocab())) if (!it.mastered) for (const c of it.ctx) if (!f.pool || poolOf(c.a) === f.pool) ids.add(c.a);
     const sorted = [...ids].sort();
     if (f.article && !ids.has(f.article)) sorted.unshift(f.article);
     artSel.replaceChildren(h('option', { value: '' }, '全部文章'), ...sorted.map((id) => h('option', { value: id }, isSongKey(id) ? titleOf(id) : `${id} ${titles.get(id) ?? ''}`.trim())));
@@ -102,20 +102,21 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
     queue = [...d.review, ...d.fresh];
     flipped = false;
     // classics-only words need the classics dictionary for their definitions
-    const needLy = queue.some((w) => getVocab()[w]?.ctx.some((c) => isSongKey(c.a)));
-    const needCl = queue.some((w) => getVocab()[w]?.ctx.some((c) => c.a.startsWith('cl-')));
+    const book = getReviewVocab(f);
+    const needLy = queue.some((w) => book[w]?.ctx.some((c) => isSongKey(c.a)));
+    const needCl = queue.some((w) => book[w]?.ctx.some((c) => c.a.startsWith('cl-')));
     void (needLy ? ensureLyricsDict() : needCl ? ensureClassicsDict() : ensureDict('C1')).then(() => { dictReady = true; if (flipped) renderCard(); }).catch(() => {});
     renderCard();
   };
 
   const renderDone = () => {
-    const vocab = getVocab();
+    const vocab = getReviewVocab(f);
     const active = Object.values(vocab).filter((it) => !it.mastered);
     const d = getDue(f);
     const filtered = !!(f.pool || f.cefr || f.article);
     const box = h('div', { class: 'rv-done', id: 'rv-done' });
     if (!active.length) {
-      box.append(h('p', null, Object.keys(vocab).length ? '生词本里的词都已标记为掌握，没有要复习的词。' : '生词本还是空的。读文章时点一下不认识的词，它会收进生词本，之后就能在这里复习。'), h('a', { class: 'btn', href: '#/' }, '去读文章'));
+      box.append(h('p', null, Object.keys(vocab).length ? '生词本里的词都已标记为掌握，没有要复习的词。' : '生词本还是空的。读文章时点一下不认识的词，它会收进生词本，之后就能在这里复习。也可以在来源里选「内置常用词」，学习已经放进生词本的常用词。'), h('a', { class: 'btn', href: '#/' }, '去读文章'));
     } else if (filtered && !active.some((it) => matchesFilter(it, f))) {
       box.append(h('p', null, '当前筛选下没有生词。'), h('button', { class: 'btn', type: 'button', id: 'rv-clear', onclick: () => { f.pool = f.cefr = f.article = ''; changed(); } }, '清除筛选'));
     } else {
@@ -133,7 +134,7 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
 
   function renderCard() {
     renderSummary();
-    const vocab = getVocab();
+    const vocab = getReviewVocab(f);
     while (queue.length && (!vocab[queue[0]] || vocab[queue[0]].mastered)) queue.shift();
     if (!queue.length) return renderDone();
     const w = queue[0];
@@ -167,7 +168,7 @@ export async function mountReview(root: HTMLElement, query: URLSearchParams): Pr
             ...ctxs.slice(1).map((c) => h('div', { class: 'rv-more-item' }, h('span', { lang: 'en' }, ...markedSentence(c.s, [c.form, w])), ' ', h('a', { class: 'small', href: ctxHref(c) }, `— ${titleOf(c.a)}`))));
           ctxBox.append(more);
         }
-      } else ctxBox.append(h('div', { class: 'muted small' }, '没有保存原文例句（这个词是从词典卡片直接加入的）'));
+      } else ctxBox.append(h('div', { class: 'muted small' }, it.builtin ? '内置常用词，没有原文例句。' : '没有保存原文例句（这个词是从词典卡片直接加入的）'));
       card.append(h('div', { class: 'rv-back' },
         p ? h('div', { class: 'phon' }, `/${p}/`) : null,
         h('ul', { class: 'rv-defs' }, ...defs),

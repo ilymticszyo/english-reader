@@ -10,7 +10,8 @@ import { getProgress, getSettings, getStatus, minutesOf, onChange, setSettings }
 import type { Status } from '../store.ts';
 
 const STATUS_LABEL: Record<Status, string> = { unread: '未读', reading: '在读', read: '已读' };
-const filters = { topic: '', status: '' as '' | Status, q: '', onlyUnread: false };
+/** 只看未读 starts checked on every fresh page load. Unchecking it lasts until the page is opened again. */
+const filters = { topic: '', status: '' as '' | Status, q: '', onlyUnread: true };
 /** list-card status: a clear ✓ badge once read */
 export const statusBadge = (st: Status) => h('span', { class: `status st-${st}` + (st === 'read' ? ' badge-read' : ''), title: st === 'read' ? '已读' : undefined }, st === 'read' ? '✓ 已读' : STATUS_LABEL[st]);
 

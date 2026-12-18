@@ -142,7 +142,7 @@ npm run screenshots
   - **合并**：同 id 覆盖（歌名、歌手、歌词），保留原来的位置和首次导入时间；内容完全相同的算「未变」。
   - 存储写入是全有或全无：空间不足时一首都不导入，并提示需要多少空间。34 首的示例文件约 82 KB，存进 localStorage 约 130 KB。
 - **存储**：`localStorage` 的 `ra:v1:lyrics = { v: 1, songs: [{ id, title, artist, sections, importedAt, updatedAt }] }`。这是一个新的独立键，**不需要升级 `ra:v1:meta.schema`（仍是 4）**；损坏的值按空列表处理。
-- **不导出**：歌词不进生词本 / 阅读记录的导出文件（`schema` 仍是 4，没有新增导出字段）。来自歌词的阅读记录（键 `ly:<歌曲 id>`）和生词（例句 = 那一行歌词，来源 `ly:<id>`）照常导出、导入。设置页、关于页和歌词页都写明歌词只在本机。
+- **导出**：0.9.0 当时不把歌词放进备份。0.10.0 起歌词和阅读记录、生词在同一个 JSON 里（schema 5），见下文。来自歌词的阅读记录（键 `ly:<歌曲 id>`）和生词（例句 = 那一行歌词，来源 `ly:<id>`）照常在 `history` / `vocab` 里。
 - **阅读**：与文章同一套点词查词卡片、生词本、自动收词、生词高亮、阅读记录（打开即「在读」、记住位置、读到底自动已读、手动标记）。段落标题（Verse / Chorus…）照原样显示，`label` 为空的段只留空行；每行歌词单独一行。上一首 / 下一首按列表当前的排序和搜索。
 - **唱词写法**：`nothin'`→nothing、`'cause`→because、`gonna`、`y'all`、`c'mon`、衬词（la、ooh、doh…）等，见 `content/informal-words.json`（只给歌词用，不影响文章和名著）。
 - **歌词词典**：`public/data/lyrics/dict.json`（构建生成，`scripts/lib/lyrics-dict.ts`）= 文章 / 名著词典之外，ECDICT 中带 CEFR 等级或词频前 20000 的词条及其词形（每条最多 3 个义项；较生僻的词不带词形表），加上口语 / 唱词表。约 3 MB（gzip 约 0.85 MB），只在打开歌词时加载，Service Worker 预缓存，离线可用。示例 34 首歌约 1.1 万个词，能查到释义的占 99.3%（剩下的基本是人名地名和拼写错误）。
@@ -150,6 +150,39 @@ npm run screenshots
 - **列表**：歌名 + 歌手、难度徽章、阅读状态；按「最近导入 / 歌名 / 歌手 / 难度」排序，按歌名或歌手搜索；🗑 删除单首（可撤销），「清空全部歌词」需确认（也可撤销）。删除歌曲不会删除它的阅读记录和生词；指向已删除歌曲的链接显示说明页，生词本里来源显示「歌词（已从本机删除）」，重新导入同一文件后恢复。
 - **复习**：「生词复习」的来源筛选多了「歌词」；卡片背面显示「出自：歌词 · 歌名 — 歌手」并链接回那一行。
 - 纯逻辑 `src/shared/lyrics.ts`（单元测试在 `scripts/test-unit.ts`），存储 `src/lyrics-store.ts`，页面 `src/views/lyrics.ts`、`src/views/song.ts`。测试与截图只用自编的占位歌词 `tests/fixtures/placeholder-lyrics*.json`；截图 `node scripts/screenshots-lyrics.mjs` → `screenshots/lyrics-*.png`。`.gitignore` 挡住了 `lyrics/` 和 `*lyric*.json`（占位文件除外），**不要把真实歌词放进仓库**。
+
+## 内置常用词与合并备份（0.10.0）
+
+- **内置常用词**：生词本打开就有 **1500** 个日常高频词，不用导入。来源是 ECDICT 的 `frq` 字段（当代语料库词频序，数字越小越常用；该字段随 ECDICT 以 MIT 许可证提供）。构建时（`scripts/lib/builtin-vocab.ts`）按词频从高到低选取，并去掉：
+  - 没有独立义项的词形变化（`exchange` 的 `0:` 指向另一个词，例如 was、went、children 归入 be、go、child）；
+  - 专名（词条含大写，但保留 I、OK、TV）和释义只是人名 / 地名 / 姓氏的词；
+  - 非纯字母记号。
+  - 词典虽然标成别的词的变化、但自己有意思的词会留下（left 左边、better 较好、building 建筑物）。中文释义和音标来自同一份 ECDICT，并去掉 `[计]` 一类专科附注；有情态动词或冠词义项时优先显示。生成文件是 `public/data/builtin-vocab.json`（不进 git，和其它数据一样在构建时写出）。
+- **和自己收录的词放在一起**：内置词带「内置」标记，不能删除。如果你本来就收录了同一个词，仍用你的查询次数和例句，不会被内置词覆盖。认识的可以标「已掌握」（默认不显示已掌握的）。「只看我收录的」只看你自己存的词。这些词**不会**自动占满「今日待复习」（否则每天 20 个新词额度会被常用词占光，正文里也不会整篇高亮）。要学它们，在生词本点「学习内置常用词」，或在复习页的来源里选「内置常用词」（仍是每天最多 20 个新词）。已经复习过的内置词到期后会出现在默认的今日队列里。
+- **学习进度**：内置词本身固定在站点里。备份只保存你对它们的进度：`builtin` 是 `{ [词]: { mastered, updatedAt } }`（没动过的词不写），复习安排仍在 `review` 里（键就是这个词）。导入时按词对上号写回；文件里没有的进度保持不动；不在当前词表里的键不会套到别的词上。
+- **一个 JSON 包含三样东西**。生词本和设置里的导出 / 导入都处理这一份文件（schema **5**）：
+
+```json
+{
+  "schema": 5,
+  "app": "english-reader",
+  "exportedAt": "2026-12-18T00:00:00.000Z",
+  "history": {},
+  "vocab": {},
+  "review": {},
+  "levelTest": [],
+  "lyrics": { "v": 1, "songs": [] },
+  "builtin": {},
+  "settings": {}
+}
+```
+
+  - `history` 阅读记录，`vocab` 你收录的生词，`review` 复习安排（含内置词），`levelTest` 自测，`lyrics.songs` 歌词，`builtin` 内置词的掌握进度，`settings` 仍会导出但**不会被导入**。
+  - **导入只合并，不删除**：本机有而文件里没有的生词、文章进度、复习记录、自测和歌曲都保留。同一篇文章、同一条复习、同一条内置词进度以较新的 `updatedAt` 为准；歌词按 id 合并，较新的内容覆盖，一样的内容算未变。
+  - **旧文件仍能导入**：schema 4 / 3 / 2 / 1、只有 `vocab` 的文件、以及没有版本号的生词本。这些文件没有歌词和内置词进度，导入时这两部分保持不动。schema 高于 5 的文件会被拒绝。
+  - **原来的歌词文件**（`{ "type": "english-reader-lyrics", "version": 1, "songs": [...] }`）仍在「歌词」页导入。把它选进生词本 / 设置的导入框时，仍会提示改去歌词页。反过来，把整份备份选进歌词页，仍会提示改去生词本或设置。
+- **文章列表**：每次重新打开页面，「只看未读」默认是勾上的（在读的文章仍显示，已读的先藏起来）。取消勾选后，在这次打开里一直有效。
+- **0.9.0 及更早的程序读不了 schema 5 的文件**（会提示先更新）。
 
 ## 目录结构
 
@@ -166,13 +199,14 @@ scripts/
   build-data.ts           构建期数据管线：解析文章 → 分词 → 词元还原 → 裁剪词典 → 校验 → 输出 JSON + 报告
   make-sw.mjs, sw-template.js  生成 Service Worker 预缓存清单
   package-zip.mjs         打包 dist → english-reader-dist.zip
-  lib/ecdict.ts, articles.ts, classics.ts, leveltest.ts, lyrics-dict.ts
+  lib/ecdict.ts, articles.ts, classics.ts, leveltest.ts, lyrics-dict.ts, builtin-vocab.ts
   test-lemma.ts           词形还原回归测试（用完整 ECDICT）
   e2e.mjs                 Playwright 端到端测试；screenshots.mjs 截图；static-server.mjs
 src/
   shared/text.ts          分词 + 词元解析（构建脚本与浏览器共用同一份代码）
   shared/types.ts
-  shared/history.ts       阅读记录 + 备份格式（纯函数）
+  shared/history.ts       阅读记录 + 备份格式（纯函数，schema 5 含 lyrics 与 builtin）
+  shared/builtin.ts       内置常用词的学习进度（合并、校验）
   shared/review.ts        生词复习：间隔重复排期、今日待复习、筛选、复习数据合并（纯函数）
   shared/lyrics.ts        歌词：导入文件校验、合并、难度估计、列表排序搜索（纯函数）
   lyrics-store.ts         歌词存储（ra:v1:lyrics，只在本机）

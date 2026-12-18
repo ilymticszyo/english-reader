@@ -1,10 +1,11 @@
-// 歌词 (lyrics) storage: localStorage `ra:v1:lyrics` = { v: 1, songs }. Only on this device: never exported,
-// never sent anywhere. Reading history and vocab entries for songs live in the normal stores (keys `ly:<id>`).
-import { PREFIX } from './store.ts';
-import { mergeSongs, normalizeStore } from './shared/lyrics.ts';
+// 歌词 (lyrics) storage: localStorage `ra:v1:lyrics` = { v: 1, songs }.
+// Schema 5 backups include these songs (see history.ts). They are still never uploaded on their own.
+// Reading history and vocab entries for songs live in the normal stores (keys `ly:<id>`).
+// KEY uses the same `ra:v1:` prefix as store.ts. This file does not import store.ts (store imports this module).
+import { mergeBackupSongs, mergeSongs, normalizeStore } from './shared/lyrics.ts';
 import type { ParsedLyrics, Song } from './shared/lyrics.ts';
 
-const KEY = PREFIX + 'lyrics';
+const KEY = 'ra:v1:lyrics';
 let songs: Song[] = load();
 
 function load(): Song[] {
@@ -48,6 +49,13 @@ export function importSongs(p: ParsedLyrics, now = Date.now()): { added: number;
   const m = mergeSongs(songs, p.songs, now);
   if (m.added || m.updated) save(m.songs);
   return { added: m.added, updated: m.updated, unchanged: m.unchanged, skipped: p.invalid.length };
+}
+
+/** Merge songs from a schema-5 backup. Does not delete songs the file omits. Throws LyricsQuotaError if the write does not fit. */
+export function importBackupSongs(incoming: Song[]): { added: number; updated: number; unchanged: number } {
+  const m = mergeBackupSongs(songs, incoming);
+  if (m.added || m.updated) save(m.songs);
+  return { added: m.added, updated: m.updated, unchanged: m.unchanged };
 }
 
 /** Removes one song; returns what 撤销 (undo) needs. Reading history / vocab entries for it stay. */
