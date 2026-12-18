@@ -8,12 +8,18 @@ const FILES = __FILES__;
 const abs = (rel) => new URL(rel, self.registration.scope).href;
 
 self.addEventListener('install', (event) => {
+  // registration.active is the worker already controlling open pages. Its presence means this
+  // install is an update, not the first visit. The flag lives in the new cache so a worker
+  // restart between install and activate still knows to reload those pages.
+  const updating = !!self.registration.active;
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(FILES.map((f) => new Request(abs(f), { cache: 'reload' })))),
-    // No skipWaiting() here: a new version waits until the user taps "refresh" in the app (message below),
-    // so an update never takes over a page in the middle of reading.
+      .then(async (cache) => {
+        await cache.addAll(FILES.map((f) => new Request(abs(f), { cache: 'reload' })));
+        await cache.put(abs('./.sw-updating'), new Response(updating ? '1' : '0'));
+      })
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -22,12 +28,35 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('english-reader-') && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  );
+  // client.navigate() must not be part of waitUntil. Chrome holds a navigation
+  // until this worker finishes activating, and activation waits on waitUntil, so
+  // reloading from inside it never completes and the old page stays on screen.
+  const ready = (async () => {
+    const cache = await caches.open(CACHE);
+    const marker = await cache.match(abs('./.sw-updating'));
+    const updating = !!marker && (await marker.text()) === '1';
+    await cache.delete(abs('./.sw-updating'));
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith('english-reader-') && k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+    return updating;
+  })();
+  event.waitUntil(ready);
+  ready.then((updating) => {
+    if (!updating) return;
+    // Open pages are still showing the previous build (their HTML was served by
+    // the old worker, and that page only reloads itself after a banner tap).
+    // Reload them once this worker is actually in control, so an ordinary
+    // refresh ends on this version. A first install has no previous page.
+    setTimeout(() => {
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          if (!client.navigate || !client.url || !client.url.startsWith(self.registration.scope)) continue;
+          client.navigate(client.url).catch(() => undefined);
+        }
+      });
+    }, 50);
+  });
 });
 
 self.addEventListener('fetch', (event) => {

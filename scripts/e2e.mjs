@@ -522,7 +522,10 @@ try {
   // classics list
   await page.goto(url + '#/classics');
   await page.waitForSelector('.classic-card');
-  check('H: classics list: read badge + same four progress lines', (await page.locator('.classic-card[data-id="cl-002"] .badge-read').count()) === 1 && (await page.locator('.classic-card .badge-read').count()) === 1 && (await page.locator('.history-summary .hs-row').count()) === 4 && /已读 1 \/ 100/.test(await page.locator('.hs-row[data-k="classics"]').innerText()));
+  check('H: classics 只看未读 is on by default', await page.locator('#cl-only-unread').isChecked());
+  check('H: classics default hides the read excerpt', (await page.locator('.classic-card').count()) === NCL - 1 && (await page.locator('.classic-card[data-id="cl-002"]').count()) === 0 && /已读 1 \/ 100/.test(await page.locator('.hs-row[data-k="classics"]').innerText()));
+  await page.uncheck('#cl-only-unread');
+  check('H: classics list: read badge + same four progress lines', (await page.locator('.classic-card[data-id="cl-002"] .badge-read').count()) === 1 && (await page.locator('.classic-card .badge-read').count()) === 1 && (await page.locator('.history-summary .hs-row').count()) === 4);
   await page.check('#cl-only-unread');
   check('H: classics 只看未读', (await page.locator('.classic-card').count()) === NCL - 1 && (await page.locator('.classic-card[data-id="cl-002"]').count()) === 0);
   await page.selectOption('#cl-author', 'austen');
@@ -1916,7 +1919,7 @@ try {
     await page.context().close();
   }
 
-  section('Update flow: new version waits, banner, activates only on tap');
+  section('Update flow: a new version takes over on its own, without tapping the banner');
   {
     const { cpSync, rmSync: rm2, readFileSync: rf, writeFileSync: wf } = await import('node:fs');
     const tmp = '/tmp/er-dist-update';
@@ -1929,41 +1932,22 @@ try {
     await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 });
     await page.waitForTimeout(500);
     check('first install: no "new version" banner', (await page.locator('#update-banner').count()) === 0);
-    check('sw.js has no unconditional skipWaiting (only on message)', !/install[\s\S]{0,400}skipWaiting\(\)\)/.test(rf(`${tmp}/sw.js`, 'utf8')) && /SKIP_WAITING/.test(rf(`${tmp}/sw.js`, 'utf8')));
+    const swSrc = rf(`${tmp}/sw.js`, 'utf8');
+    check('sw.js calls skipWaiting from install so an update does not stay waiting', /addEventListener\('install'[\s\S]{0,1200}skipWaiting\(\)/.test(swSrc));
     const oldKeys = await page.evaluate(() => caches.keys());
-    // open an article and scroll, so we can prove the update never interrupts reading
+    await page.evaluate(() => localStorage.setItem('ra:v1:vocab', JSON.stringify({ kept: { addedAt: 1, lastAt: 1, count: 1, mastered: false, snap: { zh: 'n. 保留' }, ctx: [] } })));
     await page.click('.card-item[data-id="b1-001"]');
     await page.waitForSelector('.article-body .w');
     await page.evaluate(() => { window.__marker = 'same-page'; window.scrollTo(0, 120); });
-    const swText = rf(`${tmp}/sw.js`, 'utf8').replace(/const VERSION = '[^']+'/, "const VERSION = '9.9.9+newbuild'");
-    wf(`${tmp}/sw.js`, swText);
+    wf(`${tmp}/sw.js`, swSrc.replace(/const VERSION = '[^']+'/, "const VERSION = '9.9.9+newbuild'"));
     wf(`${tmp}/version.json`, JSON.stringify({ version: '9.9.9+newbuild', files: 26, builtAt: new Date().toISOString() }));
-    // the app checks for updates when opened; trigger the same check without reloading the reading page
-    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
-    await page.waitForSelector('#update-banner', { timeout: 15000 });
-    check('banner shows Chinese text "有新版本，点击刷新"', (await page.locator('#update-banner .update-go').innerText()) === '有新版本，点击刷新');
-    const both = await page.evaluate(() => caches.keys());
-    check('new version is installed in its own cache while the old cache stays', both.length === 2 && both.includes(oldKeys[0]) && both.includes('english-reader-9.9.9+newbuild'), both.join());
-    await page.waitForTimeout(2500);
-    check('no auto takeover: same page, same scroll, old SW still controls, banner still there', await page.evaluate(async () => {
-      const reg = await navigator.serviceWorker.getRegistration();
-      return window.__marker === 'same-page' && window.scrollY > 50 && !!reg.waiting && /sw\.js/.test(String(reg.active && reg.active.scriptURL)) && !!document.getElementById('update-banner');
-    }));
-    check('banner is a >=44px touch target', (await page.locator('#update-banner .update-go').boundingBox()).height >= 44);
-    // dismiss: banner goes away but the update stays waiting; reopening the app brings it back
-    await page.click('#update-banner .update-later');
-    check('dismiss hides the banner, update stays waiting', (await page.locator('#update-banner').count()) === 0 && (await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting)));
-    await page.reload();
-    await page.waitForSelector('#update-banner', { timeout: 15000 });
-    check('reopening the app shows the banner again (still waiting, not activated by reload)', (await page.evaluate(() => caches.keys())).length === 2);
-    await page.evaluate(() => { window.__marker = 'before-tap'; });
-    await page.click('#update-banner .update-go');
-    await page.waitForFunction(() => window.__marker === undefined, null, { timeout: 15000 });
+    await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update())).catch(() => {});
+    await page.waitForFunction(() => window.__marker !== 'same-page', null, { timeout: 20000 });
     await page.waitForSelector('.card-item, .article-body .w');
     for (let i = 0; i < 40; i++) { if ((await page.evaluate(() => caches.keys())).join() === 'english-reader-9.9.9+newbuild') break; await page.waitForTimeout(250); }
     const newKeys = await page.evaluate(() => caches.keys());
-    check('tap: waiting SW activates, page reloads once, old cache deleted', newKeys.length === 1 && newKeys[0] === 'english-reader-9.9.9+newbuild', `${oldKeys} → ${newKeys}`);
-    check('after the tap the banner is gone and the new SW controls the page', (await page.locator('#update-banner').count()) === 0 && (await page.evaluate(() => !!navigator.serviceWorker.controller)));
+    check('update applies without a tap: page reloads and only the new cache remains', newKeys.length === 1 && newKeys[0] === 'english-reader-9.9.9+newbuild' && (await page.locator('#update-banner').count()) === 0, `${oldKeys} → ${newKeys}`);
+    check('localStorage survives the automatic update', await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')).kept.snap.zh === 'n. 保留'));
     await page.context().setOffline(true);
     await page.reload();
     await page.waitForSelector('.card-item, .article-body .w');
