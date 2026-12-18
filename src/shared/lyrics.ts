@@ -1,6 +1,7 @@
 // 歌词 (lyrics): pure logic shared by the browser, the unit tests and the build (no DOM, no storage).
 //   Import file  { type: 'english-reader-lyrics', version: 1, songs: [{ id, title, artist, sections: [{ label, lines }] }] }
-//   Storage      localStorage `ra:v1:lyrics` = { v: 1, songs: Song[] }  — on this device only, never in the backup file.
+//   Storage      localStorage `ra:v1:lyrics` = { v: 1, songs: Song[] }
+//   Backup       schema 5 `lyrics: { v: 1, songs }` (merged, never a replace). The 歌词 page still imports a standalone file.
 //   History/vocab use the key `ly:<song id>` (so song ids can never collide with article / classic ids).
 // Lyrics are copyrighted: the app ships none; the user imports their own file.
 import type { EntriesMap, FormsMap } from './types.ts';
@@ -121,6 +122,32 @@ export function mergeSongs(existing: Song[], incoming: SongInput[], now: number)
     } else {
       songs[i] = { ...s, importedAt: songs[i].importedAt, updatedAt: now };
       updated++;
+    }
+  }
+  return { songs, added, updated, unchanged };
+}
+
+/** Backup merge. A song the file does not mention stays. Same id: the newer updatedAt replaces the lyrics;
+ *  a tie, or identical content, keeps the copy already on this device. New ids are appended with the file's timestamps. */
+export function mergeBackupSongs(existing: Song[], incoming: Song[]): { songs: Song[]; added: number; updated: number; unchanged: number } {
+  const songs = existing.map((s) => ({ ...s, sections: s.sections.map((sec) => ({ ...sec, lines: [...sec.lines] })) }));
+  const pos = new Map(songs.map((s, i) => [s.id, i]));
+  let added = 0, updated = 0, unchanged = 0;
+  for (const raw of incoming) {
+    const s: Song = { ...raw, sections: raw.sections.map((sec) => ({ ...sec, lines: [...sec.lines] })) };
+    const i = pos.get(s.id);
+    if (i === undefined) {
+      pos.set(s.id, songs.length);
+      songs.push(s);
+      added++;
+    } else if (sameContent(songs[i], s)) {
+      unchanged++;
+    } else if (s.updatedAt > songs[i].updatedAt) {
+      const stamps = [songs[i].importedAt, s.importedAt].filter((n) => n > 0);
+      songs[i] = { ...s, importedAt: stamps.length ? Math.min(...stamps) : s.importedAt };
+      updated++;
+    } else {
+      unchanged++;
     }
   }
   return { songs, added, updated, unchanged };

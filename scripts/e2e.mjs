@@ -14,6 +14,25 @@ const check = (name, ok, detail = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
+/** Import a JSON file through the shared 导入 JSON (settings page). Confirms the merge dialog when one appears. */
+async function importJson(page, file) {
+  const current = page.url();
+  const base = /^https?:/.test(current) ? current.split('#')[0] : url;
+  await page.goto(base + '#/settings');
+  await page.waitForSelector('#import-file');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await page.setInputFiles('#import-file', file);
+  await page.waitForFunction(() => document.querySelector('#import-dialog') || document.querySelector('.toast'));
+  if (await page.locator('#import-dialog').count()) {
+    const text = await page.locator('#import-dialog').innerText();
+    await page.click('#import-merge');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    await page.waitForSelector('.toast');
+    return { ok: true, text, toast: await page.locator('.toast').last().innerText() };
+  }
+  return { ok: false, text: '', toast: await page.locator('.toast').last().innerText() };
+}
+
 const { server, url } = await serve(resolve(ROOT, 'dist'));
 const sub = await serve(resolve(ROOT, 'dist'), { prefix: '/sub/english-reader/' });
 const browser = await chromium.launch();
@@ -97,6 +116,7 @@ try {
   await page.goto(url);
   await page.waitForSelector('.card-item');
   check('3 level tabs', (await page.locator('.tab').count()) === 3);
+  check('只看未读 is checked by default', await page.locator('#only-unread').isChecked());
   check(`B1 shows ${PER} articles`, (await page.locator('.card-item').count()) === PER);
   const loads = [];
   page.on('framenavigated', () => loads.push(1));
@@ -248,32 +268,39 @@ try {
   // ------------------------------------------------------------ vocab page, export/import
   section('Vocabulary book, export / import');
   await page.goto(url + '#/words');
-  await page.waitForSelector('.vocab-row');
+  await page.waitForSelector('.vocab-row[data-word="the"]');
+  await page.waitForSelector('.vocab-row[data-word="go"]');
+  const builtinSummary = await page.locator('#vocab-summary').innerText();
+  check('builtin words are in the notebook beside saved words', /内置常用词 1500 个/.test(builtinSummary) && /我收录的/.test(builtinSummary) && (await page.locator('.vocab-row[data-word="the"] .badge.builtin').count()) === 1, builtinSummary);
+  check('a built-in word shows a Chinese gloss and cannot be removed', /[\u4e00-\u9fff]/.test(await page.locator('.vocab-row[data-word="the"] .vr-zh').innerText()) && (await page.locator('.vocab-row[data-word="the"] .remove-btn').count()) === 0);
   const nWords = await page.locator('.vocab-row').count();
   check('vocab page lists collected words', nWords >= 5, `${nWords}`);
   const rowTxt = await page.locator('.vocab-row[data-word="go"]').innerText();
   check('row shows word, phonetic, CEFR, zh, count (works without dict loaded)', /go/.test(rowTxt) && /\//.test(rowTxt) && /查询 \d+ 次/.test(rowTxt));
+  await page.fill('input[aria-label="搜索生词"]', 'go');
+  const searched = await page.locator('#vocab-summary').innerText();
+  const shownN = Number((searched.match(/当前显示 (\d+)/) || [])[1]);
+  const totalN = Number((searched.match(/共 (\d+)/) || [])[1]);
+  check('search narrows list', shownN >= 1 && shownN < totalN, searched);
+  // mastered (search keeps "go" on screen; the built-in list is longer than one page)
+  await page.locator('.vocab-row[data-word="go"] .mastered-btn').click();
+  check('mastered word hidden by default', (await page.locator('.vocab-row[data-word="go"]').count()) === 0);
+  await page.check('#show-mastered');
+  check('"show mastered" reveals it', (await page.locator('.vocab-row.mastered[data-word="go"]').count()) === 1);
+  await page.locator('.vocab-row[data-word="go"] .mastered-btn').click();
+  await page.uncheck('#show-mastered');
+  // remove the saved copy; the built-in row stays
+  await page.locator('.vocab-row[data-word="go"] .remove-btn').click();
+  check('remove drops the saved copy and keeps the built-in entry', await page.evaluate(() => !('go' in JSON.parse(localStorage.getItem('ra:v1:vocab')))) && (await page.locator('.vocab-row[data-word="go"][data-builtin="1"]').count()) === 1);
+  await page.click('.toast-act');
+  check('undo within 5s restores the saved word', await page.evaluate(() => 'go' in JSON.parse(localStorage.getItem('ra:v1:vocab'))) && /查询/.test(await page.locator('.vocab-row[data-word="go"]').innerText()));
+  await page.fill('input[aria-label="搜索生词"]', '');
   await page.selectOption('select[aria-label="排序"]', 'alpha');
   const firstWord = await page.locator('.vocab-row .vr-word').first().innerText();
   const allWords = await page.locator('.vocab-row .vr-word').allInnerTexts();
   check('sort alphabetically', JSON.stringify(allWords) === JSON.stringify([...allWords].sort((a, b) => a.localeCompare(b))), firstWord);
-  await page.fill('input[aria-label="搜索生词"]', 'go');
-  check('search narrows list', (await page.locator('.vocab-row').count()) >= 1 && (await page.locator('.vocab-row').count()) < nWords);
-  await page.fill('input[aria-label="搜索生词"]', '');
-  // mastered
-  await page.locator('.vocab-row[data-word="go"] .mastered-btn').click();
-  check('mastered word hidden by default', (await page.locator('.vocab-row[data-word="go"]').count()) === 0);
-  await page.check('.check input');
-  check('"show mastered" reveals it', (await page.locator('.vocab-row.mastered[data-word="go"]').count()) === 1);
-  await page.locator('.vocab-row[data-word="go"] .mastered-btn').click();
-  await page.uncheck('.check input');
-  // remove + undo
-  const before = await page.locator('.vocab-row').count();
-  await page.locator('.vocab-row[data-word="go"] .remove-btn').click();
-  check('remove word', (await page.locator('.vocab-row').count()) === before - 1);
-  await page.click('.toast-act');
-  check('undo within 5s restores word', (await page.locator('.vocab-row[data-word="go"]').count()) === 1);
   // context -> back to original sentence
+  await page.fill('input[aria-label="搜索生词"]', 'go');
   await page.locator('.vocab-row[data-word="go"] .linkbtn').first().click();
   await page.locator('.vocab-row[data-word="go"] .ctx').first().click();
   await page.waitForSelector('.article-body .w.flash');
@@ -288,13 +315,14 @@ try {
   await dl.saveAs(file);
   const backup = JSON.parse(readFileSync(file, 'utf8'));
   const vocabNow = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')));
-  check('export file: schema 4 + app + vocab + reading history + review + levelTest (+ settings) in one JSON', backup.schema === 4 && backup.review && Array.isArray(backup.levelTest) && backup.app === 'english-reader' && backup.vocab && backup.history && backup.settings && !('progress' in backup));
-  check('export contains all vocab entries', JSON.stringify(Object.keys(backup.vocab).sort()) === JSON.stringify(Object.keys(vocabNow).sort()));
+  check('export file: schema 5 + app + vocab + reading history + review + levelTest + lyrics + builtin progress (+ settings) in one JSON', backup.schema === 5 && backup.review && Array.isArray(backup.levelTest) && backup.app === 'english-reader' && backup.vocab && backup.history && backup.settings && backup.lyrics && Array.isArray(backup.lyrics.songs) && backup.builtin && typeof backup.builtin === 'object' && !('progress' in backup));
+  check('export contains saved vocab entries and not the whole built-in list', JSON.stringify(Object.keys(backup.vocab).sort()) === JSON.stringify(Object.keys(vocabNow).sort()) && !('the' in backup.vocab) && Object.keys(backup.vocab).length < 100);
   check('download filename', /^english-reader-backup-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), dl.suggestedFilename());
   // wipe then import: merging into an empty book restores identical data
   await page.evaluate(() => { localStorage.setItem('ra:v1:vocab', '{}'); });
   await page.reload();
-  await page.waitForSelector('.empty');
+  await page.waitForSelector('.vocab-row[data-word="the"]');
+  check('clearing saved words leaves the built-in list', await page.evaluate(() => !('go' in JSON.parse(localStorage.getItem('ra:v1:vocab') || '{}'))) && /内置常用词 1500/.test(await page.locator('#vocab-summary').innerText()));
   await page.setInputFiles('#import-file', file);
   await page.waitForSelector('.modal');
   check('import dialog offers merge only (no overwrite)', (await page.locator('#import-merge').count()) === 1 && (await page.locator('#import-overwrite').count()) === 0);
@@ -312,6 +340,26 @@ try {
   await page.waitForTimeout(100);
   const afterMerge = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:vocab')));
   check('import (merge) keeps local-only words and adds missing ones', 'zebra' in afterMerge && 'go' in afterMerge && Object.keys(afterMerge).length === Object.keys(vocabNow).length + 1);
+  // built-in learning progress: the word list stays in the app; only mastered/updatedAt is in the file
+  await page.fill('input[aria-label="搜索生词"]', 'the');
+  await page.locator('.vocab-row[data-word="the"] .mastered-btn').click();
+  const [dlB] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+  await dlB.saveAs('/tmp/er-builtin-progress.json');
+  const progFile = JSON.parse(readFileSync('/tmp/er-builtin-progress.json', 'utf8'));
+  check('export stores built-in progress, not a copy of the word', progFile.builtin.the?.mastered === true && !('the' in progFile.vocab) && progFile.lyrics && progFile.schema === 5);
+  await page.evaluate(() => localStorage.removeItem('ra:v1:builtin'));
+  await page.reload();
+  check('clearing built-in progress forgets mastered', await page.evaluate(() => !JSON.parse(localStorage.getItem('ra:v1:builtin') || '{}').the));
+  await page.setInputFiles('#import-file', '/tmp/er-builtin-progress.json');
+  await page.waitForSelector('#import-merge');
+  await page.click('#import-merge');
+  await page.waitForTimeout(150);
+  check('import restores mastered onto the matching built-in word', (await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:builtin')).the?.mastered)) === true);
+  await page.fill('input[aria-label="搜索生词"]', 'the');
+  await page.check('#show-mastered');
+  check('notebook shows the restored built-in word as mastered', (await page.locator('.vocab-row.mastered[data-word="the"]').count()) === 1);
+  await page.uncheck('#show-mastered');
+  await page.fill('input[aria-label="搜索生词"]', '');
   // bad files
   writeFileSync('/tmp/er-bad.json', '{"hello": 1}');
   await page.setInputFiles('#import-file', '/tmp/er-bad.json');
@@ -433,6 +481,8 @@ try {
   check('scrolling to the end marks article read', await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))['b2-005'].status === 'read'));
   await page.goto(url + '#/');
   await page.click('.tab[data-level="B2"]');
+  check('只看未读 starts checked and hides the finished article', (await page.locator('#only-unread').isChecked()) && (await page.locator('.card-item[data-id="b2-005"]').count()) === 0 && /已读 1 \/ 100/.test(await page.locator('.hs-row[data-k="B2"]').innerText()), await page.locator('.history-summary').innerText());
+  await page.uncheck('#only-unread');
   check('list shows 已读 status and level progress 1/100', (await page.locator('.card-item[data-id="b2-005"] .st-read').count()) === 1 && /已读 1 \/ 100/.test(await page.locator('.hs-row[data-k="B2"]').innerText()), await page.locator('.history-summary').innerText());
   await page.selectOption('select[aria-label="按阅读状态筛选"]', 'read');
   check('status filter (已读)', (await page.locator('.card-item').count()) === 1);
@@ -458,17 +508,17 @@ try {
   check('H: migration runs once (reload leaves data identical)', isDeepStrictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress'))), mig.p));
   // list badges + progress lines + unread filter
   await page.click('.tab[data-level="B1"]');
-  check('H: read badge on read articles only', (await page.locator('.card-item[data-id="b1-001"] .badge-read').innerText()).includes('✓ 已读') && (await page.locator('.card-item .badge-read').count()) === 1 && /在读/.test(await page.locator('.card-item[data-id="b1-002"] .status').innerText()));
+  check('H: 只看未读 is on by default', await page.locator('#only-unread').isChecked());
+  check('H: default unread filter hides read articles (in-progress ones stay)', (await page.locator('.card-item').count()) === PER - 1 && (await page.locator('.card-item[data-id="b1-001"]').count()) === 0 && (await page.locator('.card-item[data-id="b1-002"]').count()) === 1);
   const rows = await page.locator('.history-summary .hs-row').allInnerTexts();
   check('H: four progress lines B1 / B2 / C1 / 名著 (read X / 100)', rows.length === 4 && /B1\s*已读 1 \/ 100/.test(rows[0]) && /B2\s*已读 0 \/ 100/.test(rows[1]) && /C1\s*已读 0 \/ 100/.test(rows[2]) && /名著\s*已读 1 \/ 100/.test(rows[3]), rows.join(' | '));
   check('H: progress bars carry aria values', (await page.locator('.hs-row[data-k="B1"] .hs-bar').getAttribute('aria-valuenow')) === '1' && (await page.locator('.hs-row[data-k="B1"] .hs-bar').getAttribute('aria-valuemax')) === '100');
-  await page.check('#only-unread');
-  check('H: 只看未读 hides read articles (in-progress ones stay)', (await page.locator('.card-item').count()) === PER - 1 && (await page.locator('.card-item[data-id="b1-001"]').count()) === 0 && (await page.locator('.card-item[data-id="b1-002"]').count()) === 1);
   await page.click('.tab[data-level="B2"]');
   check('H: unread filter stays on across level tabs', (await page.locator('#only-unread').isChecked()) && (await page.locator('.card-item').count()) === PER);
   await page.uncheck('#only-unread');
   await page.click('.tab[data-level="B1"]');
   check('H: unchecking shows all again', (await page.locator('.card-item').count()) === PER);
+  check('H: read badge on read articles only', (await page.locator('.card-item[data-id="b1-001"] .badge-read').innerText()).includes('✓ 已读') && (await page.locator('.card-item .badge-read').count()) === 1 && /在读/.test(await page.locator('.card-item[data-id="b1-002"] .status').innerText()));
   // classics list
   await page.goto(url + '#/classics');
   await page.waitForSelector('.classic-card');
@@ -508,7 +558,7 @@ try {
   const [dlH] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
   await dlH.saveAs('/tmp/er-history.json');
   const exH = JSON.parse(readFileSync('/tmp/er-history.json', 'utf8'));
-  check('H: export = one JSON with schema 4, reading history (with readAt) and vocab book', exH.schema === 4 && exH.app === 'english-reader' && exH.history['b1-001'].readAt === 1000 && exH.history['b1-003'].status === 'read' && exH.history['cl-002'].status === 'read' && 'go' in exH.vocab && Object.keys(exH.history).length === 5, Object.keys(exH.history).join());
+  check('H: export = one JSON with schema 5, reading history (with readAt) and vocab book', exH.schema === 5 && exH.app === 'english-reader' && exH.history['b1-001'].readAt === 1000 && exH.history['b1-003'].status === 'read' && exH.history['cl-002'].status === 'read' && 'go' in exH.vocab && Object.keys(exH.history).length === 5 && Array.isArray(exH.lyrics.songs), Object.keys(exH.history).join());
   check('H: export toast mentions words and reading history', /1 个生词、5 条阅读记录/.test(await page.locator('.toast').last().innerText()));
   const before = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:progress')));
   // old vocab-only export (0.1–0.5 era file without progress)
@@ -561,10 +611,10 @@ try {
   await page.click('#import-merge');
   await page.waitForTimeout(150);
   check('H: export → wipe → import restores history and vocab exactly', isDeepStrictEqual(await page.evaluate(() => ({ p: JSON.parse(localStorage.getItem('ra:v1:progress')), v: JSON.parse(localStorage.getItem('ra:v1:vocab')) })), snap));
-  writeFileSync('/tmp/er-v3.json', JSON.stringify({ ...exH, schema: 5 }));
+  writeFileSync('/tmp/er-v3.json', JSON.stringify({ ...exH, schema: 6 }));
   await page.setInputFiles('#import-file', '/tmp/er-v3.json');
   await page.waitForTimeout(200);
-  check('H: newer schema (5) rejected with a message, nothing changed', /schema 版本（5）/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
+  check('H: newer schema (6) rejected with a message, nothing changed', /schema 版本（6）/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
   check('H: no console errors in reading-history flows', page.errors.length === 0, page.errors.join('; '));
   await page.context().close();
   }
@@ -743,7 +793,7 @@ try {
   const [dlR] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
   await dlR.saveAs('/tmp/er-review.json');
   const exR = JSON.parse(readFileSync('/tmp/er-review.json', 'utf8'));
-  check('R: export = schema 4 with review keyed by word (orphans left out) + history + vocab', exR.schema === 4 && exR.app === 'english-reader' && isDeepStrictEqual(exR.review, { market: rvReview.market }) && exR.history['b1-001'] && exR.vocab.market && !('orphan2' in exR.review), JSON.stringify(exR.review));
+  check('R: export = schema 5 with review keyed by word (orphans left out) + history + vocab', exR.schema === 5 && exR.app === 'english-reader' && isDeepStrictEqual(exR.review, { market: rvReview.market }) && exR.history['b1-001'] && exR.vocab.market && !('orphan2' in exR.review), JSON.stringify(exR.review));
   check('R: export toast mentions review records', /1 条复习记录/.test(await page.locator('.toast').last().innerText()), await page.locator('.toast').last().innerText());
   // import schema 3: newer record from the file wins, older loses, new words + records added
   const newer = { ...rvReview.market, due: '2027-02-01', interval: 60, reps: 6, updatedAt: Date.now() + 1000 };
@@ -947,14 +997,14 @@ try {
   await dlL.saveAs('/tmp/er-level.json');
   const exL = JSON.parse(readFileSync('/tmp/er-level.json', 'utf8'));
   s1 = await st();
-  check('L: export = schema 4 with levelTest (both results) + history + vocab + review', exL.schema === 4 && Array.isArray(exL.levelTest) && isDeepStrictEqual(exL.levelTest, s1.lt) && exL.levelTest.length === 2 && exL.history && exL.vocab && exL.review);
+  check('L: export = schema 5 with levelTest (both results) + history + vocab + review', exL.schema === 5 && Array.isArray(exL.levelTest) && isDeepStrictEqual(exL.levelTest, s1.lt) && exL.levelTest.length === 2 && exL.history && exL.vocab && exL.review && exL.lyrics && exL.builtin);
   check('L: export toast counts level-test records', /2 条自测记录/.test(await page.locator('.toast').last().innerText()), await page.locator('.toast').last().innerText());
   // import schema 4: one new (older) result + a duplicate → 1 added, sorted by takenAt
   const extra = { ...exL.levelTest[0], takenAt: exL.levelTest[0].takenAt - 864e5 * 10, recommended: 'C1', estimate: 'C1', score: 77 };
   writeFileSync('/tmp/er-level-in.json', JSON.stringify({ ...exL, levelTest: [exL.levelTest[1], extra, { junk: true }] }));
   await page.setInputFiles('#import-file', '/tmp/er-level-in.json');
   await page.waitForSelector('#import-dialog');
-  check('L: import dialog (schema 4) mentions level-test records', /2 条自测记录/.test(await page.locator('#import-summary').innerText()) && /备份格式 v4/.test(await page.locator('#import-dialog').innerText()), await page.locator('#import-summary').innerText());
+  check('L: import dialog (schema 5) mentions level-test records', /2 条自测记录/.test(await page.locator('#import-summary').innerText()) && /备份格式 v5/.test(await page.locator('#import-dialog').innerText()), await page.locator('#import-summary').innerText());
   await page.click('#import-merge');
   await page.waitForTimeout(100);
   s1 = await st();
@@ -980,10 +1030,10 @@ try {
   }
   check('L: schema 3 import still merges its review data', (await st()).review.lark?.reps === 2);
   // future schema rejected
-  writeFileSync('/tmp/er-level-future.json', JSON.stringify({ ...exL, schema: 5 }));
+  writeFileSync('/tmp/er-level-future.json', JSON.stringify({ ...exL, schema: 6 }));
   await page.setInputFiles('#import-file', '/tmp/er-level-future.json');
   await page.waitForTimeout(200);
-  check('L: schema 5 file rejected with a message', /schema 版本（5）/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
+  check('L: schema 6 file rejected with a message', /schema 版本（6）/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
   check('L: no console errors in level-test flows', page.errors.length === 0, page.errors.join('; '));
   await page.context().close();
   // keyboard-only + accessible reading questions
@@ -1216,7 +1266,7 @@ try {
   await page.goto(url + '#/words');
   await page.reload();
   await page.waitForSelector('.vocab-row');
-  check('1000 words: summary correct', /共 1001 个生词，其中已掌握 100 个/.test(await page.locator('#vocab-summary').innerText()), await page.locator('#vocab-summary').innerText());
+  check('1000 words: summary correct', /共 2500 个词：我收录的 1001 个，内置常用词 1500 个；已掌握 100 个/.test(await page.locator('#vocab-summary').innerText()), await page.locator('#vocab-summary').innerText());
   check('1000 words: only a page of rows in the DOM (≤ 50)', (await page.locator('.vocab-row').count()) <= 50, `${await page.locator('.vocab-row').count()}`);
   await page.evaluate(() => { location.hash = '#/settings'; });
   await page.waitForSelector('#usage');
@@ -1281,27 +1331,32 @@ try {
     await page.waitForSelector('#ly-empty');
     check('Y: nav has 歌词 (active on #/lyrics)', (await page.locator('.navlinks a[data-nav="lyrics"]').innerText()) === '歌词' && (await page.locator('.navlinks a[data-nav="lyrics"]').getAttribute('aria-current')) === 'page');
     const emptyTxt = await page.locator('#ly-empty').innerText();
-    check('Y: empty state explains the import format (type, version, title, sections, label, id merge) + import button', /english-reader-lyrics/.test(emptyTxt) && /"version": 1/.test(emptyTxt) && /sections/.test(emptyTxt) && /label/.test(emptyTxt) && /id 相同/.test(emptyTxt) && (await page.locator('#ly-empty .ly-import').count()) === 1 && (await page.locator('.ly-card').count()) === 0);
-    check('Y: the page says lyrics stay on this device and are not exported', /只保存在这台设备/.test(await page.locator('.ly-intro').innerText()) && /不包含在/.test(await page.locator('.ly-intro').innerText()));
-    // wrong files: nothing stored, clear message
+    check('Y: empty state explains the import format and points at the shared import (no separate lyrics button)', /english-reader-lyrics/.test(emptyTxt) && /"version": 1/.test(emptyTxt) && /sections/.test(emptyTxt) && /label/.test(emptyTxt) && /id 相同/.test(emptyTxt) && /导入 JSON/.test(emptyTxt) && (await page.locator('.ly-import').count()) === 0 && (await page.locator('#ly-file').count()) === 0 && (await page.locator('.ly-card').count()) === 0);
+    check('Y: the page says lyrics stay on this device and share import / export', /只存在这台设备/.test(await page.locator('.ly-intro').innerText()) && /导出 JSON/.test(await page.locator('.ly-intro').innerText()) && /导入 JSON/.test(await page.locator('.ly-intro').innerText()));
+    // wrong files: nothing stored, clear message, via the shared importer
     const bad = [
       ['not JSON', '{nope', /不是有效的 JSON/],
       ['wrong type', JSON.stringify({ type: 'playlist', version: 1, songs: [] }), /english-reader-lyrics/],
       ['newer version', JSON.stringify({ type: 'english-reader-lyrics', version: 2, songs: [] }), /版本 2.*更新/],
-      ['a vocab backup', JSON.stringify({ schema: 4, app: 'english-reader', vocab: {} }), /备份文件/],
     ];
     for (const [name, text, re] of bad) {
       writeFileSync('/tmp/er-ly-bad.json', text);
-      await page.setInputFiles('#ly-file', '/tmp/er-ly-bad.json');
-      await page.waitForSelector('#ly-import-result.error');
-      const t = await page.locator('#ly-import-result').innerText();
-      check(`Y: rejects ${name} with a clear message, stores nothing`, re.test(t) && (await stored(page)) === null, t);
+      const badImp = await importJson(page, '/tmp/er-ly-bad.json');
+      check(`Y: rejects ${name} with a clear message, stores nothing`, !badImp.ok && re.test(badImp.toast) && (await stored(page)) === null, badImp.toast);
     }
-    // import the placeholder fixture
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForSelector('#ly-import-result:not(.error)');
-    const rep = await page.locator('#ly-import-result').innerText();
-    check('Y: import reports added / updated / skipped invalid (+ reasons)', /新增 5 首，更新 0 首，跳过无效 2 首/.test(rep) && /第 6 首.*title/.test(rep) && /第 7 首「No Lines」.*sections/.test(rep), rep.replace(/\n/g, ' | '));
+    // a reading/vocab backup is the same importer, not an error
+    writeFileSync('/tmp/er-ly-vocab.json', JSON.stringify({ schema: 4, app: 'english-reader', exportedAt: '2026-01-01T00:00:00.000Z', vocab: {} }));
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.setInputFiles('#import-file', '/tmp/er-ly-vocab.json');
+    await page.waitForSelector('#import-dialog');
+    check('Y: a vocab backup uses the same import dialog', /备份格式 v4/.test(await page.locator('#import-dialog').innerText()) && (await stored(page)) === null);
+    await page.click('#import-cancel');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    // import the placeholder fixture through 设置 → 导入 JSON
+    const imp = await importJson(page, FIX);
+    check('Y: import reports added / updated / skipped invalid (+ reasons)', /新增 5 首，更新 0 首/.test(imp.toast) && /跳过无效 2 首/.test(imp.toast) && /第 6 首.*title/.test(imp.text) && /第 7 首「No Lines」.*sections/.test(imp.text), (imp.text + ' || ' + imp.toast).replace(/\n/g, ' | '));
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
     check('Y: 5 songs listed and stored in ra:v1:lyrics', (await page.locator('.ly-card').count()) === 5 && (await stored(page)).songs.length === 5 && /本机共 5 首/.test(await page.locator('#ly-summary').innerText()));
     await page.waitForFunction(() => document.querySelectorAll('.ly-card .ly-level').length === 5 && !document.querySelector('.ly-level.pending'), null, { timeout: 20000 });
     const lv = Object.fromEntries(await page.evaluate(() => [...document.querySelectorAll('.ly-card')].map((c) => [c.dataset.id, c.querySelector('.ly-level').textContent])));
@@ -1327,10 +1382,10 @@ try {
     await page.click('#ly-clear-filter');
     check('Y: clear search restores the list', (await page.locator('.ly-card').count()) === 5 && (await page.inputValue('#ly-q')) === '');
     // merge: same id overwrites, identical content unchanged, new id added, invalid skipped
-    await page.setInputFiles('#ly-file', FIX2);
-    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
-    const rep2 = await page.locator('#ly-import-result').innerText();
-    check('Y: re-import merges: 新增 1, 更新 1, 内容未变 1, 跳过无效 1', /新增 1 首，更新 1 首，内容未变 1 首，跳过无效 1 首/.test(rep2), rep2.replace(/\n/g, ' | '));
+    const imp2 = await importJson(page, FIX2);
+    check('Y: re-import merges: 新增 1, 更新 1, 内容未变 1, 跳过无效 1', /新增 1 首，更新 1 首，内容未变 1 首，跳过无效 1 首/.test(imp2.toast), imp2.toast.replace(/\n/g, ' | '));
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
     const st2 = await stored(page);
     check('Y: same id overwrote title + lyrics, kept its place and first import time; others untouched', st2.songs.length === 6 && st2.songs[1].id === 'ph-002' && st2.songs[1].title === 'Zebra Crossing (Remix)' && st2.songs[1].sections[0].label === 'Intro' && st2.songs[1].importedAt < st2.songs[1].updatedAt && st2.songs[0].title === 'Paper Boats on Monday' && st2.songs.at(-1).id === 'ph-005');
     check('Y: recently imported first after the merge (updated + new songs on top)', ['ph-002', 'ph-005'].includes(await page.locator('.ly-card').first().getAttribute('data-id')));
@@ -1423,16 +1478,39 @@ try {
     await dlY.saveAs('/tmp/er-lyrics-export.json');
     const rawY = readFileSync('/tmp/er-lyrics-export.json', 'utf8');
     const exY = JSON.parse(rawY);
-    check('Y: export has no lyrics (no lyrics/songs key, no song text that was not saved as a vocab example)', exY.schema === 4 && !('lyrics' in exY) && !('songs' in exY) && !/Zebra Crossing|Black and white and black again|Algorithm of the Heart|tiny hat/.test(rawY));
+    check('Y: export is one file with lyrics, reading history and vocab', exY.schema === 5 && Array.isArray(exY.lyrics?.songs) && exY.lyrics.songs.some((s) => s.id === 'ph-001' && s.title === 'Paper Boats on Monday') && exY.lyrics.songs.some((s) => /Zebra Crossing/.test(s.title)) && exY.history['ly:ph-001']?.status === 'read' && exY.vocab.gonna.ctx[0].a === 'ly:ph-001' && !('songs' in exY));
     check('Y: export keeps the song reading history + vocab entries (keys ly:…)', exY.history['ly:ph-001']?.status === 'read' && exY.vocab.gonna.ctx[0].a === 'ly:ph-001');
+    const songsBefore = exY.lyrics.songs.length;
+    await page.evaluate(() => localStorage.removeItem('ra:v1:lyrics'));
+    await page.reload();
+    await page.setInputFiles('#import-file', '/tmp/er-lyrics-export.json');
+    await page.waitForSelector('#import-summary');
+    check('Y: import dialog counts the songs in the combined file', new RegExp(`${songsBefore} 首歌词`).test(await page.locator('#import-summary').innerText()), await page.locator('#import-summary').innerText());
+    await page.click('#import-merge');
+    await page.waitForTimeout(200);
+    const songsBack = await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.map((s) => s.id).sort());
+    check('Y: importing the combined file restores lyrics without dropping saved words', songsBack.join() === exY.lyrics.songs.map((s) => s.id).sort().join() && (await page.evaluate(() => 'gonna' in JSON.parse(localStorage.getItem('ra:v1:vocab')))));
+    writeFileSync('/tmp/er-old-no-lyrics.json', JSON.stringify({ schema: 4, app: 'english-reader', exportedAt: '2026-11-01T00:00:00.000Z', history: {}, vocab: { quill: { addedAt: 1, lastAt: 1, count: 1, mastered: false, snap: { zh: 'n. 羽毛笔' }, ctx: [] } }, review: {}, levelTest: [] }));
+    await page.setInputFiles('#import-file', '/tmp/er-old-no-lyrics.json');
+    await page.waitForSelector('#import-dialog');
+    check('Y: an old backup does not claim to contain lyrics', !/首歌词/.test(await page.locator('#import-summary').innerText()) && /羽毛笔|1 个生词/.test(await page.locator('#import-summary').innerText()), await page.locator('#import-summary').innerText());
+    await page.click('#import-merge');
+    await page.waitForTimeout(150);
+    check('Y: old-format import keeps the songs and merges the new word', (await page.evaluate(() => JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.length)) === songsBefore && await page.evaluate(() => 'quill' in JSON.parse(localStorage.getItem('ra:v1:vocab'))));
     // settings: note + 歌词 progress line
     await page.goto(url + '#/settings');
     await page.waitForSelector('#settings-history .hs-row[data-k="lyrics"]');
-    check('Y: settings: lyrics are not exported (note) + 歌词 progress line (已读 1 / 6)', /歌词不在导出文件里/.test(await page.locator('#lyrics-note').innerText()) && /已读 1 \/ 6/.test(await page.locator('#settings-history .hs-row[data-k="lyrics"]').innerText()) && /其中歌词/.test(await page.locator('#usage').innerText()));
-    // the main backup importer refuses a lyrics file
+    check('Y: settings: one import / export for lyrics (note) + 歌词 progress line (已读 1 / 6)', /同一个「导入 JSON」/.test(await page.locator('#lyrics-note').innerText()) && /english-reader-lyrics/.test(await page.locator('#lyrics-note').innerText()) && /已读 1 \/ 6/.test(await page.locator('#settings-history .hs-row[data-k="lyrics"]').innerText()) && /其中歌词/.test(await page.locator('#usage').innerText()));
+    // a standalone lyrics file merges through the same importer and does not wipe words or reading history
+    const lyricKeep = await page.evaluate(() => ({ a: JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna.ctx[0].a, st: JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001'].status, n: JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.length }));
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
     await page.setInputFiles('#import-file', FIX);
-    await page.waitForSelector('.toast');
-    check('Y: the backup importer points a lyrics file to the 歌词 page', /歌词/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
+    await page.waitForSelector('#import-dialog');
+    check('Y: standalone lyrics file is accepted by the shared import', /歌词文件/.test(await page.locator('#import-summary').innerText()) && /不会改动阅读记录/.test(await page.locator('#import-dialog').innerText()));
+    await page.click('#import-merge');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    const lyricAfter = await page.evaluate(() => ({ a: JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna.ctx[0].a, st: JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001'].status, n: JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.length }));
+    check('Y: merging a lyrics file keeps saved words, reading history and the other songs', lyricAfter.a === lyricKeep.a && lyricAfter.st === lyricKeep.st && lyricAfter.n === lyricKeep.n, JSON.stringify(lyricAfter));
     // delete one with undo
     await page.goto(url + '#/lyrics');
     await page.waitForSelector('.ly-card');
@@ -1453,9 +1531,9 @@ try {
     await page.goto(url + '#/review');
     await page.waitForSelector('.rv-card');
     check('Y: review still works without the song', (await page.locator('.rv-card').count()) === 1);
+    const back = await importJson(page, FIX);
+    check('Y: re-import of the deleted song reports 新增 1 首', /新增 1 首/.test(back.toast), back.toast);
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
     await page.waitForSelector('.ly-card[data-id="ph-001"] .badge-read');
     check('Y: re-importing the song brings it back with its reading history (已读)', (await page.locator('.ly-card[data-id="ph-001"] .badge-read').count()) === 1);
     // clear all (confirm)
@@ -1480,8 +1558,8 @@ try {
     const words = 'little river morning window yellow garden quiet paper market summer candle orange silver letter'.split(' ');
     const longSong = { id: 'ph-long', title: 'Long Placeholder', artist: 'Generator', sections: Array.from({ length: 12 }, (_, i) => ({ label: i % 2 ? 'Chorus' : `Verse ${i / 2 + 1}`, lines: Array.from({ length: 6 }, (_, j) => `The ${words[(i + j) % words.length]} and the ${words[(i * 3 + j) % words.length]} line ${j}`) })) };
     writeFileSync('/tmp/er-ly-long.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: [longSong] }));
+    await importJson(page, '/tmp/er-ly-long.json');
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', '/tmp/er-ly-long.json');
     await page.waitForSelector('.ly-card');
     await page.click('.ly-card .ly-link');
     await page.waitForSelector('#song-body .w');
@@ -1504,17 +1582,19 @@ try {
     // size: 40 generated songs ≈ the real sample's size fit easily
     const many = Array.from({ length: 40 }, (_, k) => ({ id: `gen-${k}`, title: `Generated ${k}`, artist: 'Generator', sections: longSong.sections.slice(0, 6) }));
     writeFileSync('/tmp/er-ly-many.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: many }));
+    const manyImp = await importJson(page, '/tmp/er-ly-many.json');
+    check('Y: 40-song file reports 新增 40 首', /新增 40 首/.test(manyImp.toast), manyImp.toast);
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', '/tmp/er-ly-many.json');
-    await page.waitForFunction(() => /新增 40 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    await page.waitForSelector('.ly-card');
     check(`Y: 40 songs (${Math.round(statSync('/tmp/er-ly-many.json').size / 1024)} KB file) import and list`, (await page.locator('.ly-card').count()) === 41);
     // quota: storage full → nothing imported, clear message
     await page.evaluate(() => { localStorage.removeItem('ra:v1:lyrics'); let chunk = 'x'.repeat(1 << 20), i = 0; while (chunk.length >= 64) { try { localStorage.setItem('junk:' + i++, chunk); } catch { chunk = chunk.slice(0, chunk.length >> 1); } } });
     await page.reload();
+    const quota = await importJson(page, FIX);
+    check('Y: quota exceeded → clear message, nothing half-imported', /存储空间不足/.test(quota.toast) && (await stored(page)) === null, quota.toast);
+    await page.goto(url + '#/lyrics');
     await page.waitForSelector('#ly-empty');
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForSelector('#ly-import-result.error');
-    check('Y: quota exceeded → clear message, nothing half-imported', /存储空间不足/.test(await page.locator('#ly-import-result').innerText()) && (await stored(page)) === null && (await page.locator('#ly-empty').count()) === 1);
+    check('Y: quota failure leaves the lyrics page empty', (await page.locator('#ly-empty').count()) === 1);
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('junk:')).forEach((k) => localStorage.removeItem(k)));
     await page.context().close();
 
@@ -1525,7 +1605,8 @@ try {
       await pm.waitForSelector('#ly-empty');
       const navFit = await pm.evaluate(() => { const r = document.querySelector('.topnav').getBoundingClientRect(); const links = [...document.querySelectorAll('.navlinks a, #nav-theme')]; return document.documentElement.scrollWidth <= innerWidth && links.every((a) => a.getBoundingClientRect().right <= r.right + 0.5 && a.getBoundingClientRect().height >= 44) && links.length === 7; });
       check(`Y: ${w}px: nav (6 links + theme) fits, ≥ 44px, empty state no horizontal scroll`, navFit);
-      await pm.setInputFiles('#ly-file', FIX);
+      await importJson(pm, FIX);
+      await pm.goto(url + '#/lyrics');
       await pm.waitForSelector('.ly-card');
       check(`Y: ${w}px: list no horizontal scroll, delete button ≥ 44px`, await pm.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.ly-del').getBoundingClientRect().height >= 44));
       await pm.tap('.ly-card[data-id="ph-003"] .ly-link');
@@ -1818,11 +1899,12 @@ try {
     const [dlO] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
     await dlO.saveAs('/tmp/er-offline.json');
     const exO = JSON.parse(readFileSync('/tmp/er-offline.json', 'utf8'));
-    check(`${label}: offline export includes the reading history + review + levelTest (schema 4)`, exO.schema === 4 && exO.levelTest?.length === 1 && Object.keys(exO.review).length >= 1 && exO.history['cl-030']?.status === 'read' && (await page.locator('#settings-history .hs-row').count()) === 4);
+    check(`${label}: offline export includes the reading history + review + levelTest + lyrics (schema 5)`, exO.schema === 5 && exO.levelTest?.length === 1 && Object.keys(exO.review).length >= 1 && exO.history['cl-030']?.status === 'read' && Array.isArray(exO.lyrics?.songs) && exO.builtin && (await page.locator('#settings-history .hs-row').count()) === 4);
     // 歌词 offline: import a placeholder file, open the song, look a word up (lyrics dictionary from the cache)
     await page.goto(base + '#/lyrics');
     await page.waitForSelector('#ly-empty');
-    await page.setInputFiles('#ly-file', resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json'));
+    await importJson(page, resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json'));
+    await page.goto(base + '#/lyrics');
     await page.waitForSelector('.ly-card');
     await page.waitForFunction(() => !document.querySelector('.ly-level.pending'), null, { timeout: 15000 });
     await page.click('.ly-card[data-id="ph-003"] .ly-link');

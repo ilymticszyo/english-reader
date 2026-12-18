@@ -98,6 +98,7 @@ button { cursor: pointer; }
 .ci-topics .chip { margin-left: 0; }
 .badge { display: inline-block; font-size: 0.75rem; padding: 1px 7px; border-radius: 6px; background: var(--surface-2); color: var(--text); font-weight: 600; }
 .badge.cefr { background: var(--accent-soft); color: var(--accent); }
+.badge.builtin { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); font-weight: 650; }
 .badge.lv { background: var(--accent); color: var(--accent-contrast); }
 .status { font-size: 0.8rem; color: var(--muted); }
 .status.st-reading { color: #a15c00; font-weight: 600; }
@@ -163,6 +164,7 @@ html[data-theme='dark'] .star.on { color: #ffc84a; }
 .vr-zh { margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
 .vr-actions { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .ctx-box { margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
+.ctx-box[hidden] { display: none; }
 .ctx { display: block; padding: 8px 10px; background: var(--surface-2); border-radius: 8px; color: var(--text); text-decoration: none; font-family: var(--serif); }
 .ctx:hover { outline: 1px solid var(--accent); }
 .more { margin: 16px 0; text-align: center; }

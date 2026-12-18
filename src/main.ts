@@ -2,7 +2,8 @@ import './style.css';
 import { clear, h } from './dom.ts';
 import { closeCard } from './popup.ts';
 import { parseHash } from './router.ts';
-import { applyAppearance, getSettings, setSettings } from './store.ts';
+import { loadBuiltinVocab } from './data.ts';
+import { applyAppearance, getSettings, setBuiltinWords, setSettings } from './store.ts';
 import { mountAbout } from './views/about.ts';
 import { registerSW } from './pwa.ts';
 import { mountClassicReader } from './views/classic-reader.ts';
@@ -34,7 +35,7 @@ const nav = h('nav', { class: 'topnav', 'aria-label': '主导航' },
       syncTheme();
     } })));
 const main = h('main', { id: 'main', class: 'main' });
-const footer = h('footer', { class: 'site-footer muted small' }, h('a', { href: '#/about' }, '关于与致谢'), ' · 数据：ECDICT、CEFR-J、Octanove · 名著原文：Project Gutenberg · 歌词由你自己导入，只存本机');
+const footer = h('footer', { class: 'site-footer muted small' }, h('a', { href: '#/about' }, '关于与致谢'), ' · 数据：ECDICT、CEFR-J、Octanove · 名著原文：Project Gutenberg · 歌词由你自己导入，随备份保存在本机');
 app.append(nav, main, footer);
 registerSW();
 
@@ -93,5 +94,8 @@ async function render() {
   else cleanup = c;
   if (route.name === 'words' || route.name === 'review' || route.name === 'level' || route.name === 'settings' || route.name === 'about') window.scrollTo({ top: 0 });
 }
-window.addEventListener('hashchange', render);
-render();
+let booted = false;
+window.addEventListener('hashchange', () => { if (booted) render(); });
+// The built-in word list has to be in memory before the first paint, so review progress for those words
+// is not pruned and the notebook does not flash empty.
+loadBuiltinVocab().then((words) => setBuiltinWords(words)).catch((e) => console.error('builtin vocab', e)).finally(() => { booted = true; render(); });

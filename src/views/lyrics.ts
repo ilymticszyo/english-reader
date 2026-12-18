@@ -1,9 +1,10 @@
-// #/lyrics — 歌词: songs the user imported from their own JSON file (stored only on this device, never exported).
+// #/lyrics — 歌词: songs the user imported. Stored on this device.
+// Import and export happen with reading records and vocabulary, from 生词本 or 设置 (one 「导入 JSON」 / 「导出 JSON」).
 import { clear, h, toast } from '../dom.ts';
 import { ensureLyricsDict, lyricTokenLevels } from '../data.ts';
-import { LyricsFormatError, LYRICS_TYPE, LYRICS_VERSION, estimateLevel, filterSongs, flatLines, lineCountOf, parseLyricsFile, songHref, songKey, wordCountOf } from '../shared/lyrics.ts';
+import { LYRICS_TYPE, LYRICS_VERSION, estimateLevel, filterSongs, flatLines, lineCountOf, songHref, songKey, wordCountOf } from '../shared/lyrics.ts';
 import type { LevelEstimate, Song, SongSort } from '../shared/lyrics.ts';
-import { LyricsQuotaError, clearSongs, getSongs, importSongs, lyricsBytes, onLyricsChange, removeSong, restoreSong } from '../lyrics-store.ts';
+import { clearSongs, getSongs, lyricsBytes, onLyricsChange, removeSong, restoreSong } from '../lyrics-store.ts';
 import { getStatus, onChange } from '../store.ts';
 import { statusBadge } from './list.ts';
 
@@ -53,20 +54,7 @@ const SAMPLE = `{
   ]
 }`;
 
-function importReport(r: { added: number; updated: number; unchanged: number; skipped: number }, invalid: { index: number; title: string; reason: string }[], duplicates: number): HTMLElement {
-  const box = h('div', { class: 'ly-result', id: 'ly-import-result', role: 'status' },
-    h('strong', null, `导入完成：新增 ${r.added} 首，更新 ${r.updated} 首` + (r.unchanged ? `，内容未变 ${r.unchanged} 首` : '') + `，跳过无效 ${r.skipped} 首`),
-    duplicates ? h('div', { class: 'muted small' }, `文件里有 ${duplicates} 个重复的 id，按最后一个为准。`) : null);
-  if (invalid.length) {
-    box.append(h('ul', { class: 'small ly-invalid' }, ...invalid.slice(0, 8).map((x) => h('li', null, `第 ${x.index + 1} 首${x.title ? `「${x.title}」` : ''}：${x.reason}`)),
-      invalid.length > 8 ? h('li', null, `……另有 ${invalid.length - 8} 首`) : null));
-  }
-  return box;
-}
-
 export function mountLyrics(root: HTMLElement): () => void {
-  const fileInput = h('input', { type: 'file', accept: 'application/json,.json', class: 'sr-only', id: 'ly-file', onchange: () => void onFile() });
-  const resultBox = h('div', { id: 'ly-result-slot' });
   const summary = h('p', { class: 'muted small', id: 'ly-summary' });
   const list = h('div', { class: 'cards ly-cards', role: 'list', id: 'ly-list' });
   const count = h('div', { class: 'muted small', 'aria-live': 'polite', id: 'ly-count' });
@@ -74,40 +62,13 @@ export function mountLyrics(root: HTMLElement): () => void {
   const sortSel = h('select', { id: 'ly-sort', 'aria-label': '排序', onchange: (e: Event) => { lyricsFilters.sort = (e.target as HTMLSelectElement).value as SongSort; renderList(); } },
     h('option', { value: 'recent' }, '最近导入'), h('option', { value: 'title' }, '歌名 A–Z'), h('option', { value: 'artist' }, '歌手 A–Z'), h('option', { value: 'level' }, '难度由低到高'));
   sortSel.value = lyricsFilters.sort;
-  const importBtn = () => h('button', { class: 'btn primary ly-import', type: 'button', onclick: () => fileInput.click() }, '⬆ 导入歌词 JSON');
   const clearBtn = h('button', { class: 'btn danger', type: 'button', id: 'ly-clear-all', onclick: () => confirmClear() }, '清空全部歌词');
   const filters = h('div', { class: 'filters', id: 'ly-filters' }, search, sortSel);
   const body = h('div');
   root.append(
-    h('div', { class: 'ly-head' }, h('h1', null, '歌词'), h('span', { id: 'ly-import-top' })),
-    h('p', { class: 'muted ly-intro' }, '读你自己导入的英文歌词：点词查释义、加入生词本，阅读记录和文章一样保存。歌词只保存在这台设备的浏览器里，不会上传，也不包含在生词本 / 阅读记录的导出文件中。'),
-    fileInput, resultBox, body);
-  const topSlot = root.querySelector('#ly-import-top')!;
-
-  async function onFile() {
-    const f = fileInput.files?.[0];
-    fileInput.value = '';
-    if (!f) return;
-    let parsed;
-    try {
-      parsed = parseLyricsFile(await f.text());
-    } catch (e) {
-      const msg = e instanceof LyricsFormatError ? e.message : '读取文件失败';
-      resultBox.replaceChildren(h('div', { class: 'ly-result error', id: 'ly-import-result', role: 'alert' }, h('strong', null, '导入失败：'), msg));
-      toast('导入失败：' + msg, undefined, 7000);
-      return;
-    }
-    try {
-      const r = importSongs(parsed);
-      resultBox.replaceChildren(importReport(r, parsed.invalid, parsed.duplicates));
-      toast(`歌词导入：新增 ${r.added} 首，更新 ${r.updated} 首，跳过 ${r.skipped} 首`);
-    } catch (e) {
-      const msg = e instanceof LyricsQuotaError ? e.message : (e as Error).message;
-      resultBox.replaceChildren(h('div', { class: 'ly-result error', id: 'ly-import-result', role: 'alert' }, h('strong', null, '导入失败：'), msg));
-      toast('导入失败：' + msg, undefined, 8000);
-    }
-    renderAll();
-  }
+    h('div', { class: 'ly-head' }, h('h1', null, '歌词')),
+    h('p', { class: 'muted ly-intro' }, '读你自己导入的英文歌词：点词查释义、加入生词本，阅读记录和文章一样保存。歌词只存在这台设备的浏览器里，不会上传。导入和导出都在「生词本」或「设置」：一个「导入 JSON」、一个「导出 JSON」，阅读记录、生词和歌词在一起。原来的歌词文件也可以用那个「导入 JSON」。'),
+    body);
 
   function confirmClear() {
     const n = getSongs().length;
@@ -115,7 +76,7 @@ export function mountLyrics(root: HTMLElement): () => void {
     const close = () => dlg.remove();
     dlg.append(h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '清空全部歌词', id: 'ly-clear-dialog' },
       h('h2', null, '清空全部歌词？'),
-      h('p', null, `将从这台设备删除全部 ${n} 首歌词。阅读记录和生词本里来自歌词的生词会保留；以后重新导入同一个文件即可恢复。`),
+      h('p', null, `将从这台设备删除全部 ${n} 首歌词。阅读记录和生词本里来自歌词的生词会保留。之后可以在「生词本」或「设置」用「导入 JSON」重新导入原来的歌词文件或备份。`),
       h('div', { class: 'modal-actions' },
         h('button', { class: 'btn danger', type: 'button', id: 'ly-clear-confirm', onclick: () => {
           const old = clearSongs();
@@ -156,17 +117,17 @@ export function mountLyrics(root: HTMLElement): () => void {
 
   function renderAll() {
     const n = getSongs().length;
-    topSlot.replaceChildren(n ? importBtn() : '');
     if (!n) {
       body.replaceChildren(h('div', { class: 'ly-empty', id: 'ly-empty' },
-        h('p', null, h('strong', null, '还没有歌词。'), ' 本站不提供任何歌词（歌词受版权保护），请导入你自己整理的 JSON 文件：'),
+        h('p', null, h('strong', null, '还没有歌词。'), ' 本站不提供任何歌词（歌词受版权保护）。请到', h('a', { href: '#/words' }, '生词本'), '或', h('a', { href: '#/settings' }, '设置'), '，用「导入 JSON」导入你自己整理的文件。阅读记录、生词和歌词用同一次导入、同一次导出。'),
         h('ul', { class: 'small' },
-          h('li', null, `最外层写 "type": "${LYRICS_TYPE}" 和 "version": ${LYRICS_VERSION}；songs 是歌曲数组。`),
+          h('li', null, `原来的歌词文件：最外层写 "type": "${LYRICS_TYPE}" 和 "version": ${LYRICS_VERSION}；songs 是歌曲数组。`),
           h('li', null, '每首歌要有 title（歌名）和 sections（段落）；artist（歌手）、id 可选。没有 id 时按歌名 + 歌手生成。'),
           h('li', null, 'sections 里每段是 { "label": "Verse 1", "lines": [...] }：label 是段落名（Verse / Chorus…），留空就只用空行分隔；lines 每项一行。'),
-          h('li', null, '再次导入时，id 相同的歌会被新内容覆盖，其余的保留。')),
+          h('li', null, '再次导入时，id 相同的歌会被新内容覆盖，其余的保留。阅读记录和生词不会被这首歌的文件改掉。'),
+          h('li', null, '也可以导入从本站「导出 JSON」得到的备份，阅读记录、生词和歌词会一起合并进来。')),
         h('pre', { class: 'ly-sample', lang: 'en' }, SAMPLE),
-        importBtn()));
+        h('p', null, h('a', { class: 'btn', href: '#/settings' }, '去设置导入 JSON'))));
       summary.textContent = '';
       return;
     }

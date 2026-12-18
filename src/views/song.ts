@@ -14,7 +14,7 @@ export async function mountSong(root: HTMLElement, id: string, query: URLSearchP
   if (!song) {
     root.append(h('div', { class: 'empty', id: 'song-missing' },
       h('p', null, '找不到这首歌：它可能已经从这台设备删除，或者是在别的设备上导入的。'),
-      h('p', { class: 'small' }, '歌词只保存在导入它的那台设备上。重新导入同一个歌词文件后，这里的链接就能打开。'),
+      h('p', { class: 'small' }, '歌词保存在导入它的那台设备上，也会写进备份 JSON。在生词本或设置里重新导入同一个歌词文件或那份备份后，这里的链接就能打开。'),
       h('a', { class: 'btn', href: '#/lyrics' }, '去歌词列表')));
     return () => {};
   }
@@ -72,7 +72,7 @@ export async function mountSong(root: HTMLElement, id: string, query: URLSearchP
     next ? h('a', { class: 'btn', href: songHref(next.id), rel: 'next' }, `${next.title} →`) : h('span', { class: 'btn disabled', 'aria-disabled': 'true' }, '下一首 →'));
   const endMarker = h('div', { class: 'end-marker', 'aria-hidden': 'true' });
   root.append(h('article', { class: 'reader song-reader' }, head, body, endMarker, h('div', { class: 'article-foot' }, statusBtn2), nav,
-    h('p', { class: 'article-note muted small' }, '歌词由你自己导入，只保存在这台设备上。')));
+    h('p', { class: 'article-note muted small' }, '歌词由你自己导入，保存在这台设备上，并会随「导出 JSON」一起备份。')));
 
   // ---------- body: sections (label or just a gap) with one clickable line per row ----------
   song.sections.forEach((sec, si) => {
