@@ -40,7 +40,7 @@ export function mountWords(root: HTMLElement): () => void {
     h('p', { class: 'muted small', id: 'builtin-note' }, '内置常用词按词频选好放在这里，打开就能看到，不用导入。认识的标成「已掌握」。这些词不能删除；备份只保存你的学习进度（掌握、复习），不重复保存释义。'),
     h('p', { class: 'muted small' }, h('a', { href: '#/review?pool=builtin', id: 'review-builtin' }, '学习内置常用词 →')),
     backupControls(),
-    h('div', { class: 'muted small backup-note' }, '导出的 JSON 同时包含阅读记录、我收录的生词、复习进度、自测记录、歌词，以及内置词的学习进度。导入时合并，不会删掉本机已有的数据。'),
+    h('div', { class: 'muted small backup-note' }, '导出和导入都用这一份 JSON：阅读记录、我收录的生词、复习进度、自测记录、歌词，以及内置词的学习进度。原来的歌词文件也可以在这里导入。导入时合并，不会删掉本机已有的数据。'),
     storageWarning(),
     h('div', { class: 'filters' }, search, sortSel, cefrSel, h('label', { class: 'check' }, masteredCb, ' 显示已掌握'), h('label', { class: 'check' }, savedOnlyCb, ' 只看我收录的')),
     list,

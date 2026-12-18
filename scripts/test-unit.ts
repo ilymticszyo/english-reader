@@ -617,7 +617,17 @@ t('lyrics: wrong file → clear errors (not JSON, not an object, backup file, wr
   ok(/songs/.test(msg(() => parseLyricsFile(JSON.stringify({ type: 'english-reader-lyrics', version: 1 })))));
   eq(parseLyricsFile('\uFEFF' + file([S()])).songs.length, 1); // BOM
 });
-t('lyrics: the backup importer refuses a lyrics file with a pointer to the 歌词 page', () => throws(() => parseBackupText(file([S()])), /歌词/));
+t('backup import accepts a standalone lyrics file: songs only, other data empty, invalid songs listed', () => {
+  const p = parseBackupText(file([S(), { title: '' }]));
+  ok(p.lyricsFile && p.hasLyrics);
+  eq(p.lyrics.songs.map((s) => s.title), ['Song']);
+  eq(p.vocab, {});
+  eq(p.history, {});
+  ok(!p.hasHistory && !p.hasReview && !p.hasLevelTest && !p.hasBuiltin);
+  eq(p.lyricsInvalid.length, 1);
+  eq(p.lyricsInvalid[0].reason.includes('title') || p.lyricsInvalid[0].reason.length > 0, true);
+});
+t('backup import rejects a newer standalone lyrics file', () => throws(() => parseBackupText(file([], { version: 2 })), /版本 2/));
 t('lyrics: validation reasons', () => {
   const r = (o: unknown) => { const v = validateSong(o); return 'reason' in v ? v.reason : ''; };
   ok(r(null) && r([]) && r('x'));

@@ -9,13 +9,14 @@
 //   schema 4 (0.8.0) adds `levelTest` (难度自测 results, a list merged by takenAt, see leveltest.ts);
 //   schema 3 (0.7.0) adds `review` (spaced-repetition data per word, see review.ts); schema 2 files have no review;
 //   schema 1 files used `progress` instead of `history`; vocab-only files (no progress at all) are accepted too.
-// A standalone lyrics file ({ type: 'english-reader-lyrics' }) is still not a backup; the 歌词 page imports it.
+// A standalone lyrics file ({ type: 'english-reader-lyrics', version: 1, songs }) is accepted by the same
+// importer: only songs are merged, and reading history / vocab / built-in progress are left untouched.
 import { normalizeReview, pruneReview } from './review.ts';
 import type { ReviewMap } from './review.ts';
 import { normalizeResults } from './leveltest.ts';
 import type { LevelResult } from './leveltest.ts';
-import { normalizeStore } from './lyrics.ts';
-import type { Song } from './lyrics.ts';
+import { normalizeStore, parseLyricsFile } from './lyrics.ts';
+import type { Invalid, Song } from './lyrics.ts';
 import { normalizeBuiltinProgress } from './builtin.ts';
 import type { BuiltinProgressMap } from './builtin.ts';
 
@@ -173,10 +174,14 @@ export interface ParsedBackup extends Backup {
   hasHistory: boolean;
   hasReview: boolean;
   hasLevelTest: boolean;
-  /** schema 5+ file with a lyrics object. Older files leave this false so import does not touch local songs. */
+  /** schema 5+ file with a lyrics object, or a standalone lyrics file. Older backups leave this false so import does not touch local songs. */
   hasLyrics: boolean;
   /** schema 5+ file with a builtin object. Older files leave this false so local progress is kept. */
   hasBuiltin: boolean;
+  /** `{ type: 'english-reader-lyrics' }`: merge songs by replacing the same id. Other data in the file is ignored and local data is not touched. */
+  lyricsFile: boolean;
+  /** songs skipped while reading a standalone lyrics file (a schema-5 backup has already dropped invalid songs) */
+  lyricsInvalid: Invalid[];
 }
 
 /** Review records of words that are neither in the vocab book nor in `alsoInBook` (built-in lemmas) are left out. */
@@ -212,11 +217,14 @@ const looksLikeVocabMap = (o: Record<string, unknown>) => {
   return vals.length > 0 && vals.every((v) => isObj(v) && ('addedAt' in v || 'ctx' in v || 'snap' in v));
 };
 
+const emptyLyrics = { lyricsFile: false, lyricsInvalid: [] as Invalid[] };
+
 /** Parse any export this app has produced: schema 5 (+ lyrics and built-in progress), schema 4 (+ levelTest),
  *  schema 3 (history + vocab + review), schema 2 (history + vocab), schema 1 (progress + vocab, or vocab only),
- *  and a bare vocab book ({ vocab } or the vocab map itself). Throws a user-facing (Chinese) message otherwise.
- *  A standalone lyrics file is refused here; the 歌词 page still imports it. */
+ *  a bare vocab book ({ vocab } or the vocab map itself), and a standalone lyrics file
+ *  ({ type: 'english-reader-lyrics', version: 1, songs }). Throws a user-facing (Chinese) message otherwise. */
 export function parseBackupText(text: string): ParsedBackup {
+  text = text.replace(/^\uFEFF/, '');
   let o: any;
   try {
     o = JSON.parse(text);
@@ -224,7 +232,21 @@ export function parseBackupText(text: string): ParsedBackup {
     throw new Error('不是有效的 JSON 文件');
   }
   if (!isObj(o)) throw new Error('这不是本应用导出的备份文件');
-  if (o.type === 'english-reader-lyrics') throw new Error('这是歌词文件，请到「歌词」页导入');
+  if (o.type === 'english-reader-lyrics') {
+    let parsed;
+    try {
+      parsed = parseLyricsFile(text);
+    } catch (e) {
+      throw new Error((e as Error).message);
+    }
+    const songs: Song[] = parsed.songs.map((s) => ({ ...s, importedAt: 0, updatedAt: 0 }));
+    return {
+      schema: BACKUP_SCHEMA, app: 'english-reader', exportedAt: '', history: {}, vocab: {}, review: {}, levelTest: [],
+      lyrics: { v: 1, songs }, builtin: {}, fileSchema: 0, hasHistory: false, hasReview: false, hasLevelTest: false, hasLyrics: true, hasBuiltin: false,
+      lyricsFile: true, lyricsInvalid: parsed.invalid,
+    };
+  }
+  if (typeof o.type === 'string') throw new Error(`文件类型不对：歌词文件需要 "type": "english-reader-lyrics"，这个文件是 "${String(o.type).slice(0, 40)}"`);
   let fileSchema = 0;
   if (o.app === 'english-reader') {
     if (typeof o.schema !== 'number' || o.schema < 1) throw new Error('备份文件缺少 schema 版本号');
@@ -254,7 +276,7 @@ export function parseBackupText(text: string): ParsedBackup {
   const lyrics: BackupLyrics = { v: 1, songs: hasLyrics ? normalizeStore(o.lyrics) : [] };
   const hasBuiltin = fileSchema >= 5 && isObj(o.builtin);
   const builtin = hasBuiltin ? normalizeBuiltinProgress(o.builtin) : {};
-  return { schema: BACKUP_SCHEMA, app: 'english-reader', exportedAt: typeof o.exportedAt === 'string' ? o.exportedAt : '', history, vocab, review, levelTest, lyrics, builtin, settings: isObj(o.settings) ? o.settings : undefined, fileSchema, hasHistory: isObj(rawHist), hasReview, hasLevelTest, hasLyrics, hasBuiltin };
+  return { schema: BACKUP_SCHEMA, app: 'english-reader', exportedAt: typeof o.exportedAt === 'string' ? o.exportedAt : '', history, vocab, review, levelTest, lyrics, builtin, settings: isObj(o.settings) ? o.settings : undefined, fileSchema, hasHistory: isObj(rawHist), hasReview, hasLevelTest, hasLyrics, hasBuiltin, ...emptyLyrics };
 }
 
 /** One progress line per pool: read / total, counting only ids that exist in the current content. */

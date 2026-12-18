@@ -20,12 +20,20 @@ for (const [name, viewport, mobile] of [['', { width: 1280, height: 860 }, false
   await page.goto(url + '#/lyrics');
   await page.waitForSelector('#ly-empty');
   await page.screenshot({ path: `${OUT}/lyrics-empty${name}.png`, fullPage: !mobile });
-  await page.setInputFiles('#ly-file', FIX);
+  await page.goto(url + '#/settings');
+  await page.waitForSelector('#import-file');
+  await page.setInputFiles('#import-file', FIX);
+  await page.waitForSelector('#import-merge');
+  await page.click('#import-merge');
+  await page.goto(url + '#/lyrics');
   await ready(page);
   await page.screenshot({ path: `${OUT}/lyrics-imported${name}.png` });
   if (!mobile) {
-    await page.setInputFiles('#ly-file', FIX2);
-    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    await page.goto(url + '#/settings');
+    await page.setInputFiles('#import-file', FIX2);
+    await page.waitForSelector('#import-merge');
+    await page.click('#import-merge');
+    await page.goto(url + '#/lyrics');
     await ready(page);
     await page.screenshot({ path: `${OUT}/lyrics-merge.png` });
     await page.selectOption('#ly-sort', 'level');

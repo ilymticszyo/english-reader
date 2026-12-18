@@ -14,6 +14,25 @@ const check = (name, ok, detail = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
+/** Import a JSON file through the shared 导入 JSON (settings page). Confirms the merge dialog when one appears. */
+async function importJson(page, file) {
+  const current = page.url();
+  const base = /^https?:/.test(current) ? current.split('#')[0] : url;
+  await page.goto(base + '#/settings');
+  await page.waitForSelector('#import-file');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await page.setInputFiles('#import-file', file);
+  await page.waitForFunction(() => document.querySelector('#import-dialog') || document.querySelector('.toast'));
+  if (await page.locator('#import-dialog').count()) {
+    const text = await page.locator('#import-dialog').innerText();
+    await page.click('#import-merge');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    await page.waitForSelector('.toast');
+    return { ok: true, text, toast: await page.locator('.toast').last().innerText() };
+  }
+  return { ok: false, text: '', toast: await page.locator('.toast').last().innerText() };
+}
+
 const { server, url } = await serve(resolve(ROOT, 'dist'));
 const sub = await serve(resolve(ROOT, 'dist'), { prefix: '/sub/english-reader/' });
 const browser = await chromium.launch();
@@ -1312,27 +1331,32 @@ try {
     await page.waitForSelector('#ly-empty');
     check('Y: nav has 歌词 (active on #/lyrics)', (await page.locator('.navlinks a[data-nav="lyrics"]').innerText()) === '歌词' && (await page.locator('.navlinks a[data-nav="lyrics"]').getAttribute('aria-current')) === 'page');
     const emptyTxt = await page.locator('#ly-empty').innerText();
-    check('Y: empty state explains the import format (type, version, title, sections, label, id merge) + import button', /english-reader-lyrics/.test(emptyTxt) && /"version": 1/.test(emptyTxt) && /sections/.test(emptyTxt) && /label/.test(emptyTxt) && /id 相同/.test(emptyTxt) && (await page.locator('#ly-empty .ly-import').count()) === 1 && (await page.locator('.ly-card').count()) === 0);
-    check('Y: the page says lyrics stay on this device and are exported with the backup', /只存在这台设备/.test(await page.locator('.ly-intro').innerText()) && /导出 JSON/.test(await page.locator('.ly-intro').innerText()));
-    // wrong files: nothing stored, clear message
+    check('Y: empty state explains the import format and points at the shared import (no separate lyrics button)', /english-reader-lyrics/.test(emptyTxt) && /"version": 1/.test(emptyTxt) && /sections/.test(emptyTxt) && /label/.test(emptyTxt) && /id 相同/.test(emptyTxt) && /导入 JSON/.test(emptyTxt) && (await page.locator('.ly-import').count()) === 0 && (await page.locator('#ly-file').count()) === 0 && (await page.locator('.ly-card').count()) === 0);
+    check('Y: the page says lyrics stay on this device and share import / export', /只存在这台设备/.test(await page.locator('.ly-intro').innerText()) && /导出 JSON/.test(await page.locator('.ly-intro').innerText()) && /导入 JSON/.test(await page.locator('.ly-intro').innerText()));
+    // wrong files: nothing stored, clear message, via the shared importer
     const bad = [
       ['not JSON', '{nope', /不是有效的 JSON/],
       ['wrong type', JSON.stringify({ type: 'playlist', version: 1, songs: [] }), /english-reader-lyrics/],
       ['newer version', JSON.stringify({ type: 'english-reader-lyrics', version: 2, songs: [] }), /版本 2.*更新/],
-      ['a vocab backup', JSON.stringify({ schema: 4, app: 'english-reader', vocab: {} }), /备份文件/],
     ];
     for (const [name, text, re] of bad) {
       writeFileSync('/tmp/er-ly-bad.json', text);
-      await page.setInputFiles('#ly-file', '/tmp/er-ly-bad.json');
-      await page.waitForSelector('#ly-import-result.error');
-      const t = await page.locator('#ly-import-result').innerText();
-      check(`Y: rejects ${name} with a clear message, stores nothing`, re.test(t) && (await stored(page)) === null, t);
+      const badImp = await importJson(page, '/tmp/er-ly-bad.json');
+      check(`Y: rejects ${name} with a clear message, stores nothing`, !badImp.ok && re.test(badImp.toast) && (await stored(page)) === null, badImp.toast);
     }
-    // import the placeholder fixture
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForSelector('#ly-import-result:not(.error)');
-    const rep = await page.locator('#ly-import-result').innerText();
-    check('Y: import reports added / updated / skipped invalid (+ reasons)', /新增 5 首，更新 0 首，跳过无效 2 首/.test(rep) && /第 6 首.*title/.test(rep) && /第 7 首「No Lines」.*sections/.test(rep), rep.replace(/\n/g, ' | '));
+    // a reading/vocab backup is the same importer, not an error
+    writeFileSync('/tmp/er-ly-vocab.json', JSON.stringify({ schema: 4, app: 'english-reader', exportedAt: '2026-01-01T00:00:00.000Z', vocab: {} }));
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.setInputFiles('#import-file', '/tmp/er-ly-vocab.json');
+    await page.waitForSelector('#import-dialog');
+    check('Y: a vocab backup uses the same import dialog', /备份格式 v4/.test(await page.locator('#import-dialog').innerText()) && (await stored(page)) === null);
+    await page.click('#import-cancel');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    // import the placeholder fixture through 设置 → 导入 JSON
+    const imp = await importJson(page, FIX);
+    check('Y: import reports added / updated / skipped invalid (+ reasons)', /新增 5 首，更新 0 首/.test(imp.toast) && /跳过无效 2 首/.test(imp.toast) && /第 6 首.*title/.test(imp.text) && /第 7 首「No Lines」.*sections/.test(imp.text), (imp.text + ' || ' + imp.toast).replace(/\n/g, ' | '));
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
     check('Y: 5 songs listed and stored in ra:v1:lyrics', (await page.locator('.ly-card').count()) === 5 && (await stored(page)).songs.length === 5 && /本机共 5 首/.test(await page.locator('#ly-summary').innerText()));
     await page.waitForFunction(() => document.querySelectorAll('.ly-card .ly-level').length === 5 && !document.querySelector('.ly-level.pending'), null, { timeout: 20000 });
     const lv = Object.fromEntries(await page.evaluate(() => [...document.querySelectorAll('.ly-card')].map((c) => [c.dataset.id, c.querySelector('.ly-level').textContent])));
@@ -1358,10 +1382,10 @@ try {
     await page.click('#ly-clear-filter');
     check('Y: clear search restores the list', (await page.locator('.ly-card').count()) === 5 && (await page.inputValue('#ly-q')) === '');
     // merge: same id overwrites, identical content unchanged, new id added, invalid skipped
-    await page.setInputFiles('#ly-file', FIX2);
-    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
-    const rep2 = await page.locator('#ly-import-result').innerText();
-    check('Y: re-import merges: 新增 1, 更新 1, 内容未变 1, 跳过无效 1', /新增 1 首，更新 1 首，内容未变 1 首，跳过无效 1 首/.test(rep2), rep2.replace(/\n/g, ' | '));
+    const imp2 = await importJson(page, FIX2);
+    check('Y: re-import merges: 新增 1, 更新 1, 内容未变 1, 跳过无效 1', /新增 1 首，更新 1 首，内容未变 1 首，跳过无效 1 首/.test(imp2.toast), imp2.toast.replace(/\n/g, ' | '));
+    await page.goto(url + '#/lyrics');
+    await page.waitForSelector('.ly-card');
     const st2 = await stored(page);
     check('Y: same id overwrote title + lyrics, kept its place and first import time; others untouched', st2.songs.length === 6 && st2.songs[1].id === 'ph-002' && st2.songs[1].title === 'Zebra Crossing (Remix)' && st2.songs[1].sections[0].label === 'Intro' && st2.songs[1].importedAt < st2.songs[1].updatedAt && st2.songs[0].title === 'Paper Boats on Monday' && st2.songs.at(-1).id === 'ph-005');
     check('Y: recently imported first after the merge (updated + new songs on top)', ['ph-002', 'ph-005'].includes(await page.locator('.ly-card').first().getAttribute('data-id')));
@@ -1476,11 +1500,17 @@ try {
     // settings: note + 歌词 progress line
     await page.goto(url + '#/settings');
     await page.waitForSelector('#settings-history .hs-row[data-k="lyrics"]');
-    check('Y: settings: lyrics travel in the backup (note) + 歌词 progress line (已读 1 / 6)', /歌词在同一个备份文件里/.test(await page.locator('#lyrics-note').innerText()) && /已读 1 \/ 6/.test(await page.locator('#settings-history .hs-row[data-k="lyrics"]').innerText()) && /其中歌词/.test(await page.locator('#usage').innerText()));
-    // the main backup importer refuses a lyrics file
+    check('Y: settings: one import / export for lyrics (note) + 歌词 progress line (已读 1 / 6)', /同一个「导入 JSON」/.test(await page.locator('#lyrics-note').innerText()) && /english-reader-lyrics/.test(await page.locator('#lyrics-note').innerText()) && /已读 1 \/ 6/.test(await page.locator('#settings-history .hs-row[data-k="lyrics"]').innerText()) && /其中歌词/.test(await page.locator('#usage').innerText()));
+    // a standalone lyrics file merges through the same importer and does not wipe words or reading history
+    const lyricKeep = await page.evaluate(() => ({ a: JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna.ctx[0].a, st: JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001'].status, n: JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.length }));
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
     await page.setInputFiles('#import-file', FIX);
-    await page.waitForSelector('.toast');
-    check('Y: the backup importer points a lyrics file to the 歌词 page', /歌词/.test(await page.locator('.toast').last().innerText()) && (await page.locator('#import-dialog').count()) === 0);
+    await page.waitForSelector('#import-dialog');
+    check('Y: standalone lyrics file is accepted by the shared import', /歌词文件/.test(await page.locator('#import-summary').innerText()) && /不会改动阅读记录/.test(await page.locator('#import-dialog').innerText()));
+    await page.click('#import-merge');
+    await page.waitForFunction(() => !document.querySelector('#import-dialog'));
+    const lyricAfter = await page.evaluate(() => ({ a: JSON.parse(localStorage.getItem('ra:v1:vocab')).gonna.ctx[0].a, st: JSON.parse(localStorage.getItem('ra:v1:progress'))['ly:ph-001'].status, n: JSON.parse(localStorage.getItem('ra:v1:lyrics')).songs.length }));
+    check('Y: merging a lyrics file keeps saved words, reading history and the other songs', lyricAfter.a === lyricKeep.a && lyricAfter.st === lyricKeep.st && lyricAfter.n === lyricKeep.n, JSON.stringify(lyricAfter));
     // delete one with undo
     await page.goto(url + '#/lyrics');
     await page.waitForSelector('.ly-card');
@@ -1501,9 +1531,9 @@ try {
     await page.goto(url + '#/review');
     await page.waitForSelector('.rv-card');
     check('Y: review still works without the song', (await page.locator('.rv-card').count()) === 1);
+    const back = await importJson(page, FIX);
+    check('Y: re-import of the deleted song reports 新增 1 首', /新增 1 首/.test(back.toast), back.toast);
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForFunction(() => /新增 1 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
     await page.waitForSelector('.ly-card[data-id="ph-001"] .badge-read');
     check('Y: re-importing the song brings it back with its reading history (已读)', (await page.locator('.ly-card[data-id="ph-001"] .badge-read').count()) === 1);
     // clear all (confirm)
@@ -1528,8 +1558,8 @@ try {
     const words = 'little river morning window yellow garden quiet paper market summer candle orange silver letter'.split(' ');
     const longSong = { id: 'ph-long', title: 'Long Placeholder', artist: 'Generator', sections: Array.from({ length: 12 }, (_, i) => ({ label: i % 2 ? 'Chorus' : `Verse ${i / 2 + 1}`, lines: Array.from({ length: 6 }, (_, j) => `The ${words[(i + j) % words.length]} and the ${words[(i * 3 + j) % words.length]} line ${j}`) })) };
     writeFileSync('/tmp/er-ly-long.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: [longSong] }));
+    await importJson(page, '/tmp/er-ly-long.json');
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', '/tmp/er-ly-long.json');
     await page.waitForSelector('.ly-card');
     await page.click('.ly-card .ly-link');
     await page.waitForSelector('#song-body .w');
@@ -1552,17 +1582,19 @@ try {
     // size: 40 generated songs ≈ the real sample's size fit easily
     const many = Array.from({ length: 40 }, (_, k) => ({ id: `gen-${k}`, title: `Generated ${k}`, artist: 'Generator', sections: longSong.sections.slice(0, 6) }));
     writeFileSync('/tmp/er-ly-many.json', JSON.stringify({ type: 'english-reader-lyrics', version: 1, songs: many }));
+    const manyImp = await importJson(page, '/tmp/er-ly-many.json');
+    check('Y: 40-song file reports 新增 40 首', /新增 40 首/.test(manyImp.toast), manyImp.toast);
     await page.goto(url + '#/lyrics');
-    await page.setInputFiles('#ly-file', '/tmp/er-ly-many.json');
-    await page.waitForFunction(() => /新增 40 首/.test(document.querySelector('#ly-import-result')?.textContent ?? ''));
+    await page.waitForSelector('.ly-card');
     check(`Y: 40 songs (${Math.round(statSync('/tmp/er-ly-many.json').size / 1024)} KB file) import and list`, (await page.locator('.ly-card').count()) === 41);
     // quota: storage full → nothing imported, clear message
     await page.evaluate(() => { localStorage.removeItem('ra:v1:lyrics'); let chunk = 'x'.repeat(1 << 20), i = 0; while (chunk.length >= 64) { try { localStorage.setItem('junk:' + i++, chunk); } catch { chunk = chunk.slice(0, chunk.length >> 1); } } });
     await page.reload();
+    const quota = await importJson(page, FIX);
+    check('Y: quota exceeded → clear message, nothing half-imported', /存储空间不足/.test(quota.toast) && (await stored(page)) === null, quota.toast);
+    await page.goto(url + '#/lyrics');
     await page.waitForSelector('#ly-empty');
-    await page.setInputFiles('#ly-file', FIX);
-    await page.waitForSelector('#ly-import-result.error');
-    check('Y: quota exceeded → clear message, nothing half-imported', /存储空间不足/.test(await page.locator('#ly-import-result').innerText()) && (await stored(page)) === null && (await page.locator('#ly-empty').count()) === 1);
+    check('Y: quota failure leaves the lyrics page empty', (await page.locator('#ly-empty').count()) === 1);
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('junk:')).forEach((k) => localStorage.removeItem(k)));
     await page.context().close();
 
@@ -1573,7 +1605,8 @@ try {
       await pm.waitForSelector('#ly-empty');
       const navFit = await pm.evaluate(() => { const r = document.querySelector('.topnav').getBoundingClientRect(); const links = [...document.querySelectorAll('.navlinks a, #nav-theme')]; return document.documentElement.scrollWidth <= innerWidth && links.every((a) => a.getBoundingClientRect().right <= r.right + 0.5 && a.getBoundingClientRect().height >= 44) && links.length === 7; });
       check(`Y: ${w}px: nav (6 links + theme) fits, ≥ 44px, empty state no horizontal scroll`, navFit);
-      await pm.setInputFiles('#ly-file', FIX);
+      await importJson(pm, FIX);
+      await pm.goto(url + '#/lyrics');
       await pm.waitForSelector('.ly-card');
       check(`Y: ${w}px: list no horizontal scroll, delete button ≥ 44px`, await pm.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.ly-del').getBoundingClientRect().height >= 44));
       await pm.tap('.ly-card[data-id="ph-003"] .ly-link');
@@ -1870,7 +1903,8 @@ try {
     // 歌词 offline: import a placeholder file, open the song, look a word up (lyrics dictionary from the cache)
     await page.goto(base + '#/lyrics');
     await page.waitForSelector('#ly-empty');
-    await page.setInputFiles('#ly-file', resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json'));
+    await importJson(page, resolve(ROOT, 'tests/fixtures/placeholder-lyrics.json'));
+    await page.goto(base + '#/lyrics');
     await page.waitForSelector('.ly-card');
     await page.waitForFunction(() => !document.querySelector('.ly-level.pending'), null, { timeout: 15000 });
     await page.click('.ly-card[data-id="ph-003"] .ly-link');

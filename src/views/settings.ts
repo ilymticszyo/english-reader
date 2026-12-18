@@ -56,7 +56,7 @@ export function mountSettings(root: HTMLElement): () => void {
         toggle('读到文末自动标记为已读', 'autoMarkRead'),
         toggle('在正文中标出生词本里的词', 'highlightKnown', '淡淡的底色，已掌握的词不标'),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '阅读记录'), historyBox),
-        h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '数据备份'), backupControls(), h('div', { class: 'muted small' }, '阅读记录、生词本、复习进度、自测记录和歌词一起导出为一个 JSON 文件（格式版本 5）。内置常用词本身不用导出，文件里只保存你对它们的学习进度。导入时与本机数据合并，不会删除已有内容；也能导入旧版只含生词本或阅读记录的文件。'), h('div', { class: 'muted small', id: 'lyrics-note' }, '歌词在同一个备份文件里。本机「歌词」页仍可单独导入原来的歌词 JSON（english-reader-lyrics）。旧版备份没有歌词，导入时不会清掉本机的歌。'), backupLine),
+        h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '数据备份'), backupControls(), h('div', { class: 'muted small' }, '阅读记录、生词本、复习进度、自测记录和歌词一起导出为一个 JSON 文件（格式版本 5）。内置常用词本身不用导出，文件里只保存你对它们的学习进度。导入时与本机数据合并，不会删除已有内容；也能导入旧版只含生词本或阅读记录的文件。'), h('div', { class: 'muted small', id: 'lyrics-note' }, '歌词和阅读记录、生词用同一个「导入 JSON」和「导出 JSON」，不再分开。原来的歌词文件（english-reader-lyrics）也可以在这里导入，只会合并歌曲，不会清掉已有的歌。旧版备份没有歌词，导入时不会清掉本机的歌。'), backupLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '本地存储用量'), usageLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '离线使用'), offlineLine),
         h('div', { class: 'setting' }, h('div', { class: 'setting-label' }, '版本'), versionLine, h('a', { href: '#/about' }, '关于与致谢（数据来源与许可）')),

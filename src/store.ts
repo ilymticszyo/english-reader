@@ -9,7 +9,7 @@ import { mergeResults, normalizeResults, suggest } from './shared/leveltest.ts';
 import type { LevelResult, Suggestion } from './shared/leveltest.ts';
 import { mergeBuiltinProgress, normalizeBuiltinProgress } from './shared/builtin.ts';
 import type { BuiltinProgressMap, BuiltinWord } from './shared/builtin.ts';
-import { getSongs, importBackupSongs } from './lyrics-store.ts';
+import { getSongs, importBackupSongs, importSongs } from './lyrics-store.ts';
 export type { Backup, ParsedBackup, Progress, ProgressMap, Status, VocabCtx, VocabItem, VocabMap };
 export type { DueInfo, Grade, ReviewFilter, ReviewMap, ReviewRecord };
 export type { LevelResult, Suggestion };
@@ -375,8 +375,13 @@ export const parseBackup = (text: string): ParsedBackup => parseBackupText(text)
 
 /** Import always merges (never replaces): local-only words, history, songs and built-in progress stay.
  *  Settings in the file are ignored (they are device preferences).
+ *  A standalone lyrics file only merges songs (same id is overwritten; other songs stay) and does not write the other stores.
  *  Lyrics are applied first so a storage-quota error leaves the other stores untouched. */
-export function importBackup(b: ParsedBackup): { wordsAdded: number; historyAdded: number; historyUpdated: number; reviewAdded: number; reviewUpdated: number; levelTestAdded: number; lyricsAdded: number; lyricsUpdated: number; builtinAdded: number; builtinUpdated: number } {
+export function importBackup(b: ParsedBackup): { wordsAdded: number; historyAdded: number; historyUpdated: number; reviewAdded: number; reviewUpdated: number; levelTestAdded: number; lyricsAdded: number; lyricsUpdated: number; lyricsUnchanged: number; lyricsSkipped: number; builtinAdded: number; builtinUpdated: number } {
+  if (b.lyricsFile) {
+    const r = importSongs({ songs: b.lyrics.songs, invalid: b.lyricsInvalid, total: b.lyrics.songs.length + b.lyricsInvalid.length, duplicates: 0 });
+    return { wordsAdded: 0, historyAdded: 0, historyUpdated: 0, reviewAdded: 0, reviewUpdated: 0, levelTestAdded: 0, lyricsAdded: r.added, lyricsUpdated: r.updated, lyricsUnchanged: r.unchanged, lyricsSkipped: r.skipped, builtinAdded: 0, builtinUpdated: 0 };
+  }
   const lyricStats = b.hasLyrics ? importBackupSongs(b.lyrics.songs) : { added: 0, updated: 0, unchanged: 0 };
   const v = mergeVocab(vocab, b.vocab);
   const lt = mergeResults(levelTest, b.levelTest ?? []);
@@ -402,7 +407,7 @@ export function importBackup(b: ParsedBackup): { wordsAdded: number; historyAdde
   write('builtin', builtinProgress);
   write('review', review);
   emit('all');
-  return { wordsAdded: v.added, historyAdded: p.added, historyUpdated: p.updated, reviewAdded: r.added, reviewUpdated: r.updated, levelTestAdded: lt.added, lyricsAdded: lyricStats.added, lyricsUpdated: lyricStats.updated, builtinAdded: bp.added, builtinUpdated: bp.updated };
+  return { wordsAdded: v.added, historyAdded: p.added, historyUpdated: p.updated, reviewAdded: r.added, reviewUpdated: r.updated, levelTestAdded: lt.added, lyricsAdded: lyricStats.added, lyricsUpdated: lyricStats.updated, lyricsUnchanged: lyricStats.unchanged, lyricsSkipped: 0, builtinAdded: bp.added, builtinUpdated: bp.updated };
 }
 
 export const STORAGE_WARN_BYTES = 4 * 1024 * 1024;
