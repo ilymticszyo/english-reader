@@ -8,7 +8,17 @@ export interface VersionInfo {
 
 let banner: HTMLElement | null = null;
 
-/** Small "new version" banner. The waiting service worker only takes over (and the page reloads) when the user taps it. */
+let takingOver = false;
+/** A worker left waiting by an older build (it did not call skipWaiting itself). Take it over and reload once. */
+function activateWaiting(reg: ServiceWorkerRegistration) {
+  const waiting = reg.waiting;
+  if (takingOver || !waiting || !navigator.serviceWorker.controller) return;
+  takingOver = true;
+  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+  waiting.postMessage({ type: 'SKIP_WAITING' });
+}
+
+/** Shown only if automatic activation has not already reloaded the page. */
 function showUpdateBanner(reg: ServiceWorkerRegistration) {
   if (banner || !reg.waiting) return;
   const refresh = h('button', {
@@ -17,7 +27,6 @@ function showUpdateBanner(reg: ServiceWorkerRegistration) {
     onclick: () => {
       const waiting = reg.waiting;
       if (!waiting) return location.reload();
-      // reload exactly once, and only because of this tap (the first install also fires controllerchange via clients.claim())
       navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
       refresh.disabled = true;
       refresh.textContent = '更新中…';
@@ -36,7 +45,12 @@ export function registerSW() {
       .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         // A new version is only announced when a SW already controls the page (otherwise it is just the first install).
-        const announce = () => navigator.serviceWorker.controller && showUpdateBanner(reg);
+        // Prefer taking over immediately. The banner is only a fallback if a waiting worker remains.
+        const announce = () => {
+          if (!navigator.serviceWorker.controller) return;
+          if (reg.waiting) activateWaiting(reg);
+          if (reg.waiting) showUpdateBanner(reg);
+        };
         if (reg.waiting) announce();
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;

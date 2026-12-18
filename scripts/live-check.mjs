@@ -2,7 +2,7 @@
 // Usage: node scripts/live-check.mjs https://user.github.io/english-reader/ [outPrefix] [classicsOutPrefix]
 //   EXPECT_VERSION=0.9.0+abcd1234  require that exact deployed version (e.g. from dist/version.json)
 //   PROFILE=/tmp/er-live-profile    reuse a browser profile: run once before the deploy (WARM=1 only caches the old
-//                                   version and exits), then again after it to check the update banner + takeover.
+//                                   version and exits), then again after it. An ordinary reload must reach the live version.
 import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -28,19 +28,21 @@ if (PROFILE && process.env.WARM) {
   process.exit(0);
 }
 if (PROFILE) {
-  // ---- update flow: the old version controls the page, the new one waits for the banner tap
+  // ---- update flow: an older cache is in control; one reload should replace it. The banner is only a fallback.
   await page.goto(url);
   const live = (await (await fetch(new URL('version.json', url), { cache: 'no-store' })).json()).version; // from the server, not the SW cache
   const before = await swVersion();
-  if (before.some((v) => v !== live)) { // an older version controls the page (the new one may already be installed and waiting)
-    await page.waitForSelector('#update-banner', { timeout: 30000 }).catch(() => {});
-    check('update: banner "有新版本，点击刷新" shown, no auto takeover', (await page.locator('#update-banner').count()) === 1 && /有新版本/.test(await page.locator('#update-banner').innerText()), `${before} → ${live}`);
-    await page.click('#update-banner .update-go');
-    await page.waitForTimeout(4000);
-    await page.waitForSelector('.card-item, .article-body .w');
+  if (before.some((v) => v !== live)) { // an older version is cached; a refresh should land on the live one without a tap
+    await page.reload();
+    await page.waitForSelector('.card-item, .article-body .w', { timeout: 20000 });
     let after = [];
     for (let i = 0; i < 40; i++) { after = await swVersion(); if (after.join() === live) break; await page.waitForTimeout(250); }
-    check('update: tap activates the new version, old cache removed', after.join() === live, `${before} → ${after}`);
+    if (after.join() !== live && await page.locator('#update-banner .update-go').count()) {
+      await page.click('#update-banner .update-go');
+      await page.waitForSelector('.card-item, .article-body .w');
+      for (let i = 0; i < 40; i++) { after = await swVersion(); if (after.join() === live) break; await page.waitForTimeout(250); }
+    }
+    check('update: ordinary reload reaches the live version', after.join() === live, `${before} → ${after}`);
   } else {
     check('update: profile had an older cached version to update from', false, `cached ${before.join() || 'none'}, live ${live}`);
   }

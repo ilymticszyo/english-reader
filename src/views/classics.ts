@@ -8,7 +8,8 @@ import { getProgress, getStatus, minutesOf, onChange } from '../store.ts';
 
 type Sort = 'order' | 'level' | 'short';
 /** Shared with the classic reader so prev / next walk the same filtered list (G8). Kept for the session. */
-export const classicFilters = { level: '' as '' | Level, author: '', q: '', sort: 'order' as Sort, onlyUnread: false };
+/** 只看未读 starts checked on every fresh page load, same as the article list. */
+export const classicFilters = { level: '' as '' | Level, author: '', q: '', sort: 'order' as Sort, onlyUnread: true };
 
 export function filterClassics(all: ClassicMeta[]): ClassicMeta[] {
   const q = classicFilters.q.trim().toLowerCase();
